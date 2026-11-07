@@ -5,6 +5,17 @@ from contextlib import contextmanager
 DB_PATH = os.environ.get("DB_PATH", "/data/aviation.db")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS countries (
+    code TEXT PRIMARY KEY,
+    name TEXT,
+    continent TEXT
+);
+
 CREATE TABLE IF NOT EXISTS airports (
     ident TEXT PRIMARY KEY,
     type TEXT,
@@ -34,9 +45,17 @@ CREATE TABLE IF NOT EXISTS runways (
     lighted INTEGER,
     closed INTEGER,
     le_ident TEXT,
+    le_latitude_deg REAL,
+    le_longitude_deg REAL,
+    le_elevation_ft INTEGER,
     le_heading_deg_true REAL,
+    le_displaced_threshold_ft INTEGER,
     he_ident TEXT,
-    he_heading_deg_true REAL
+    he_latitude_deg REAL,
+    he_longitude_deg REAL,
+    he_elevation_ft INTEGER,
+    he_heading_deg_true REAL,
+    he_displaced_threshold_ft INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_runways_airport ON runways(airport_ident);
 

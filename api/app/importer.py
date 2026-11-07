@@ -5,6 +5,7 @@ Run with:  docker compose exec api python -m app.importer
 import csv
 import io
 import urllib.request
+from datetime import datetime, timezone
 
 from .db import get_conn, init_db
 
@@ -14,8 +15,8 @@ BASE_URL = "https://davidmegginson.github.io/ourairports-data/"
 def fetch_csv(name):
     print(f"Downloading {name} ...")
     with urllib.request.urlopen(BASE_URL + name, timeout=60) as resp:
-        text = resp.read().decode("utf-8")
-    return list(csv.DictReader(io.StringIO(text)))
+        data = resp.read().decode("utf-8")
+    return list(csv.DictReader(io.StringIO(data)))
 
 
 def num(value, cast=float):
@@ -36,17 +37,41 @@ def text(value):
     return value.strip() or None if value else None
 
 
+def runway_row(r):
+    row = {
+        "id": to_int(r["id"]),
+        "airport_ident": r["airport_ident"],
+        "length_ft": to_int(r.get("length_ft")),
+        "width_ft": to_int(r.get("width_ft")),
+        "surface": text(r.get("surface")),
+        "lighted": 1 if r.get("lighted") == "1" else 0,
+        "closed": 1 if r.get("closed") == "1" else 0,
+    }
+    for end in ("le", "he"):
+        row[f"{end}_ident"] = text(r.get(f"{end}_ident"))
+        row[f"{end}_latitude_deg"] = num(r.get(f"{end}_latitude_deg"))
+        row[f"{end}_longitude_deg"] = num(r.get(f"{end}_longitude_deg"))
+        row[f"{end}_elevation_ft"] = to_int(r.get(f"{end}_elevation_ft"))
+        row[f"{end}_heading_deg_true"] = num(r.get(f"{end}_heading_degT"))
+        row[f"{end}_displaced_threshold_ft"] = to_int(r.get(f"{end}_displaced_threshold_ft"))
+    return row
+
+
 def main():
     init_db()
+    countries = fetch_csv("countries.csv")
     airports = fetch_csv("airports.csv")
     runways = fetch_csv("runways.csv")
     freqs = fetch_csv("airport-frequencies.csv")
 
     with get_conn() as conn:
-        conn.execute("DELETE FROM airports")
-        conn.execute("DELETE FROM runways")
-        conn.execute("DELETE FROM frequencies")
+        for table in ("countries", "airports", "runways", "frequencies"):
+            conn.execute(f"DELETE FROM {table}")
 
+        conn.executemany(
+            "INSERT OR REPLACE INTO countries VALUES (?,?,?)",
+            [(r["code"], text(r.get("name")), text(r.get("continent"))) for r in countries],
+        )
         conn.executemany(
             "INSERT OR REPLACE INTO airports VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
@@ -63,21 +88,15 @@ def main():
                 for r in airports
             ],
         )
-        conn.executemany(
-            "INSERT OR REPLACE INTO runways VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            [
-                (
-                    to_int(r["id"]), r["airport_ident"],
-                    to_int(r.get("length_ft")), to_int(r.get("width_ft")),
-                    text(r.get("surface")),
-                    1 if r.get("lighted") == "1" else 0,
-                    1 if r.get("closed") == "1" else 0,
-                    text(r.get("le_ident")), num(r.get("le_heading_degT")),
-                    text(r.get("he_ident")), num(r.get("he_heading_degT")),
-                )
-                for r in runways
-            ],
+
+        rows = [runway_row(r) for r in runways]
+        cols = list(rows[0].keys())
+        sql = (
+            f"INSERT OR REPLACE INTO runways ({', '.join(cols)}) "
+            f"VALUES ({', '.join(':' + c for c in cols)})"
         )
+        conn.executemany(sql, rows)
+
         conn.executemany(
             "INSERT OR REPLACE INTO frequencies VALUES (?,?,?,?,?)",
             [
@@ -89,7 +108,13 @@ def main():
             ],
         )
 
-    print(f"Imported {len(airports)} airports, {len(runways)} runways, {len(freqs)} frequencies.")
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('ourairports_imported_at', ?)", (stamp,))
+
+    print(
+        f"Imported {len(countries)} countries, {len(airports)} airports, "
+        f"{len(runways)} runways, {len(freqs)} frequencies."
+    )
 
 
 if __name__ == "__main__":

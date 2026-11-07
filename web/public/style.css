@@ -21,3 +21,60 @@ th, td { text-align:left; padding:0.4rem 0.5rem; border-bottom:1px solid var(--l
 th { color:var(--muted); font-weight:600; }
 .error { color:#ff7b7b; }
 .soon { color:var(--muted); }
+
+/* ---- Airport page layout (matches the sketch) ---- */
+main { max-width: 1200px; }
+.ap-head { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.ap-head .airport-name { margin: 0; }
+.sep { color: var(--line); font-size: 1.8rem; }
+.ap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+.ap-col .card:last-child { margin-bottom: 0; }
+@media (max-width: 860px) { .ap-grid { grid-template-columns: 1fr; } }
+.note { font-size: 0.8rem; margin: 0.6rem 0 0; }
+.pad { padding: 1rem; }
+
+.kv { display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.5rem 1rem; margin: 0; }
+.kv dt { color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem; align-self: center; }
+.kv dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.kv small { color: var(--muted); font-weight: 400; margin-left: 0.3rem; }
+
+.rwy-table tr[data-rwy] { cursor: pointer; }
+.rwy-table tr[data-rwy]:hover td { background: rgba(255,255,255,0.04); }
+.rwy-table tr.active td { background: rgba(76,194,255,0.12); }
+
+.ap-map { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.ap-map svg { width: 100%; height: auto; display: block; overflow: visible; }
+.map-rwy { stroke: var(--text); stroke-width: 7; stroke-linecap: butt; }
+.map-rwy.active { stroke: var(--accent); }
+.map-hit { stroke: transparent; stroke-width: 22; cursor: pointer; }
+.map-lbl { fill: var(--muted); font-size: 11px; font-weight: 600; }
+.map-lbl.active { fill: var(--accent); }
+.map-n { stroke: var(--muted); stroke-width: 2; }
+.ah-n { fill: var(--muted); }
+.ah-w { fill: #ff5d5d; }
+.wind-line { stroke: #ff5d5d; stroke-width: 3; }
+.wind-txt { fill: #ff5d5d; font-size: 12px; font-weight: 700; }
+.link-btn { margin-top: 0.75rem; background: none; border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; padding: 0.4rem 0.8rem; cursor: pointer; }
+.link-btn:hover { background: rgba(76,194,255,0.1); }
+
+.rtabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.rtab { background: var(--bg); border: 1px solid var(--line); color: var(--muted); padding: 0.3rem 0.8rem; border-radius: 6px; cursor: pointer; }
+.rtab.active { color: var(--accent); border-color: var(--accent); }
+.d-svg { width: 100%; height: auto; display: block; }
+.d-rwy { fill: #2b3948; stroke: var(--muted); stroke-width: 1.5; }
+.d-disp { fill: #3d4f61; }
+.d-cl { stroke: var(--text); stroke-width: 2; stroke-dasharray: 12 10; opacity: 0.7; }
+.d-thr { stroke: var(--text); stroke-width: 3; }
+.d-num { fill: var(--text); font-size: 20px; font-weight: 700; }
+.d-dim { stroke: var(--muted); stroke-width: 1.5; }
+.d-dim-t { fill: var(--muted); font-size: 13px; text-anchor: middle; }
+.d-lead { stroke: var(--accent); stroke-width: 1.5; }
+.d-dot { fill: var(--accent); }
+.d-badge { fill: var(--accent); }
+.d-badge-t { fill: #06121b; font-weight: 700; font-size: 13px; text-anchor: middle; }
+.leg { display: flex; gap: 0.75rem; margin-top: 0.75rem; font-size: 0.9rem; line-height: 1.5; }
+.badge { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--accent); color: #06121b; font-weight: 700; text-align: center; line-height: 1.5rem; }
+
+.sources ul { margin: 0; padding-left: 1.1rem; line-height: 1.7; }
+.sources a { color: var(--accent); }
+.disclaimer { color: var(--muted); font-size: 0.85rem; margin: 0.75rem 0 0; }

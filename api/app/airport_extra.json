@@ -1,0 +1,7 @@
+{
+  "_comment": "Hand-curated extras not in OurAirports. Verify against the official AIP. FIR is a placeholder until it is derived from FIR boundary polygons.",
+  "EDDM": {"fir": "EDMM", "fir_name": "Munich FIR"},
+  "EDDF": {"fir": "EDGG", "fir_name": "Langen FIR"},
+  "EGCC": {"fir": "EGTT", "fir_name": "London FIR"},
+  "EGGP": {"fir": "EGTT", "fir_name": "London FIR"}
+}
