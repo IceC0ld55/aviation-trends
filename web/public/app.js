@@ -1,26 +1,32 @@
 const $ = (sel) => document.querySelector(sel);
 
-// Escape text before putting it into HTML (data comes from a CSV, never trust it)
+// Escape text before putting it into HTML (data comes from CSV/OSM, never trust it)
 const esc = (s) =>
   String(s ?? "—").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---- State ----
+let current = null;      // last /api/airports response
+let selectedRwy = 0;     // index into current.runways
+let wind = null;         // {dir, speed}; phase 3 will fill this from the METAR
+let clockTimer = null;
+let lmap = null;         // Leaflet map
+let rwyLines = [];       // Leaflet polylines, same order as current.runways
+let windLayer = null;
+let taxi = { status: "idle" };   // taxiway data: idle | loading | ok | error
 
 // ---- Tabs ----
 function showTab(name) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== `tab-${name}`));
+  if (name === "airport" && lmap) setTimeout(() => lmap.invalidateSize(), 0);
 }
 document.querySelectorAll("#tabs button").forEach((btn) => btn.addEventListener("click", () => showTab(btn.dataset.tab)));
 
-// ---- State ----
-let current = null;     // last API response
-let selectedRwy = 0;    // index into current.runways
-let wind = null;        // {dir, speed}, will be filled by the METAR code in phase 3
-let clockTimer = null;
-
-// Test the wind overlay from the browser console, e.g.  setWind(270, 12)   /   setWind(null)
+// Preview wind from the console too:  setWind(270, 12)   /   setWind(null)
 window.setWind = (dir, speed = 0) => {
-  wind = dir == null ? null : { dir: ((dir % 360) + 360) % 360, speed };
-  if (current) renderMap();
+  wind = dir == null ? null : { dir: ((dir % 360) + 360) % 360, speed: Number(speed) || 0 };
+  updateWindReadout();
+  drawWind();
 };
 
 // ---- Formatting helpers ----
@@ -94,19 +100,29 @@ async function loadAirport(code) {
   }
 }
 
-// ---- Page skeleton ----
-function freqTile(f) {
-  const label = FREQ_NAMES[f.type] || f.type || "Other";
-  const desc = f.description && f.description.toUpperCase() !== (f.type || "").toUpperCase() ? f.description : "";
-  return `
-    <div class="freq">
-      <div class="freq-label">${esc(label)}</div>
-      <div class="freq-mhz">${f.frequency_mhz != null ? f.frequency_mhz.toFixed(3) : "—"}</div>
-      <div class="freq-desc">${esc(desc)}</div>
-    </div>`;
+async function loadTaxiways(ident) {
+  taxi = { status: "loading" };
+  renderDiagram();
+  let next;
+  try {
+    const res = await fetch(`/api/airports/${encodeURIComponent(ident)}/taxiways`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.detail || res.statusText);
+    next = { status: "ok", data: body };
+  } catch (e) {
+    next = { status: "error", error: e.message };
+  }
+  if (!current || current.airport.ident !== ident) return; // user looked up another airport meanwhile
+  taxi = next;
+  renderDiagram();
 }
 
+// ---- Page ----
 function renderAirport(data) {
+  if (lmap) { lmap.remove(); lmap = null; }
+  windLayer = null;
+  rwyLines = [];
+  wind = null;
   current = data;
   selectedRwy = 0;
   window.selectedAirport = data.airport.icao_code || data.airport.ident; // phase 3 will read this
@@ -114,28 +130,38 @@ function renderAirport(data) {
   const a = data.airport;
   const tz = a.timezone;
   const codes = [a.icao_code || a.ident, a.iata_code].filter(Boolean)
-    .map((c) => `<span class="chip">${esc(c)}</span>`).join("");
+    .map((c) => `<span class="sep">|</span><span class="code">${esc(c)}</span>`).join("");
   const place = [a.municipality, a.iso_region].filter(Boolean).join(", ");
   const fir = a.fir
     ? `${esc(a.fir)} <small>${esc(a.fir_name || "")}</small>`
     : `— <small>not in data yet</small>`;
+
   const freqs = [...data.frequencies].sort(
     (x, y) => freqRank(x.type) - freqRank(y.type) || (x.frequency_mhz ?? 0) - (y.frequency_mhz ?? 0)
   );
+  const freqRows = freqs.map((f) => {
+    const typeU = (f.type || "").toUpperCase();
+    const desc = f.description && f.description.toUpperCase() !== typeU ? esc(f.description) : "<span class='muted'>—</span>";
+    return `<tr><td>${esc(FREQ_NAMES[f.type] || f.type || "Other")}</td><td>${desc}</td>
+            <td class="num mhz">${f.frequency_mhz != null ? f.frequency_mhz.toFixed(3) : "—"}</td></tr>`;
+  }).join("");
+
   const sources = (data.sources || []).map((s) => {
     const when = s.retrieved_at ? ` · retrieved ${new Date(s.retrieved_at).toLocaleDateString("en-GB")}` : "";
     const name = /^https?:\/\//.test(s.url || "")
       ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`
       : esc(s.name);
     return `<li>${name} <span class="muted">— ${esc(s.used_for)}${when}</span></li>`;
-  }).join("");
+  }).join("") + `
+    <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
+        <span class="muted">— map tiles and taxiway positions (ODbL)</span></li>
+    <li><a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a> <span class="muted">— map library</span></li>`;
 
   $("#airport-result").innerHTML = `
     <div class="card ap-head">
       <span class="airport-name">${esc(a.name)}</span>
-      <span class="sep">|</span>
-      <span>${codes}</span>
-      <span class="place">${esc(place)}</span>
+      ${codes}
+      <span class="sep">|</span><span class="place">${esc(place)}</span>
     </div>
 
     <div class="ap-grid">
@@ -160,9 +186,13 @@ function renderAirport(data) {
           <p class="muted note">Click a row to select a runway. Headings are true, not magnetic.</p>
         </div>
 
-        <div class="card">
+        <div class="card freq-card">
           <h2>Frequencies</h2>
-          <div class="freq-grid">${freqs.length ? freqs.map(freqTile).join("") : "<p class='muted'>No frequency data.</p>"}</div>
+          <div class="table-scroll">
+            ${freqs.length
+              ? `<table><thead><tr><th>Service</th><th>Name</th><th class="num">MHz</th></tr></thead><tbody>${freqRows}</tbody></table>`
+              : "<p class='muted pad'>No frequency data.</p>"}
+          </div>
         </div>
       </div>
 
@@ -170,8 +200,16 @@ function renderAirport(data) {
         <div class="card">
           <h2>Airport map</h2>
           <div class="ap-map" id="ap-map"></div>
-          <p class="muted note">Schematic, north up, runways to scale. Not a chart.</p>
-          <button class="link-btn" id="open-metar">Open METAR →</button>
+          <div class="wind-readout" id="wind-readout"></div>
+          <form id="wind-test" class="wind-test">
+            <span>Test wind:</span>
+            <input id="wt-dir" type="number" min="0" max="360" placeholder="from °">
+            <input id="wt-spd" type="number" min="0" max="99" placeholder="kt">
+            <button type="submit">Preview</button>
+            <button type="button" id="wt-clear">Clear</button>
+          </form>
+          <p class="muted note">Arrows show the reported wind, drawn uniformly. Not a wind model. Click a runway to select it.</p>
+          <button type="button" class="link-btn" id="open-metar">Open METAR →</button>
         </div>
 
         <div class="card">
@@ -188,12 +226,15 @@ function renderAirport(data) {
     </div>`;
 
   renderRunwayTable();
-  renderMap();
+  initMap();
+  updateWindReadout();
   renderDiagram();
 
   clearInterval(clockTimer);
   clockTimer = setInterval(tickClock, 1000);
   tickClock();
+
+  loadTaxiways(a.ident);
 }
 
 // ---- Clock ----
@@ -225,159 +266,266 @@ function renderRunwayTable() {
     : "<p class='muted'>No runway data.</p>";
 }
 
-// ---- Airport map (SVG schematic) ----
-function renderMap() {
-  const host = $("#ap-map");
-  if (!host) return;
+function selectRunway(i) {
+  selectedRwy = i;
+  renderRunwayTable();
+  styleRunways();
+  renderDiagram();
+}
+
+// ---- Leaflet map ----
+function beyond(a, b, m) {
+  // point m metres beyond a, on the line from b through a
+  const kx = 111320 * Math.cos((a[0] * Math.PI) / 180), ky = 110540;
+  const dx = (a[1] - b[1]) * kx, dy = (a[0] - b[0]) * ky;
+  const d = Math.hypot(dx, dy) || 1;
+  return [a[0] + ((dy / d) * m) / ky, a[1] + ((dx / d) * m) / kx];
+}
+
+function initMap() {
+  const el = $("#ap-map");
   const a = current.airport;
-  const items = current.runways
-    .map((r, i) => ({ r, i }))
-    .filter(({ r }) => [r.le_latitude_deg, r.le_longitude_deg, r.he_latitude_deg, r.he_longitude_deg].every((v) => v != null));
-  if (!items.length) {
-    host.innerHTML = "<p class='muted pad'>No runway coordinates in the data for this airport.</p>";
+  if (typeof L === "undefined") {
+    el.innerHTML = "<p class='muted pad'>Leaflet did not load. Check that web/public/vendor/leaflet.js exists.</p>";
+    return;
+  }
+  if (a.latitude_deg == null || a.longitude_deg == null) {
+    el.innerHTML = "<p class='muted pad'>No coordinates in the data for this airport.</p>";
     return;
   }
 
-  // Local flat projection around the airport: metres east (x) and south (y)
-  const lat0 = a.latitude_deg ?? items[0].r.le_latitude_deg;
-  const lon0 = a.longitude_deg ?? items[0].r.le_longitude_deg;
-  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
-  const ky = 110540;
-  const proj = (lat, lon) => ({ x: (lon - lon0) * kx, y: -(lat - lat0) * ky });
+  // minZoom 10 is roughly 50-60 km across in this box at German latitudes
+  lmap = L.map(el, { minZoom: 10, maxZoom: 18 }).setView([a.latitude_deg, a.longitude_deg], 13);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(lmap);
+  L.control.scale({ metric: true, imperial: true }).addTo(lmap);
 
-  const segs = items.map(({ r, i }) => ({
-    r, i,
-    p1: proj(r.le_latitude_deg, r.le_longitude_deg),
-    p2: proj(r.he_latitude_deg, r.he_longitude_deg),
-  }));
-  const xs = segs.flatMap((s) => [s.p1.x, s.p2.x]);
-  const ys = segs.flatMap((s) => [s.p1.y, s.p2.y]);
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 600);
-  const S = 400, pad = 80, scale = (S - 2 * pad) / span;
-  const sc = (p) => ({ x: S / 2 + (p.x - cx) * scale, y: S / 2 + (p.y - cy) * scale });
-  const f = (n) => n.toFixed(1);
+  const bounds = [];
+  current.runways.forEach((r, i) => {
+    const ok = [r.le_latitude_deg, r.le_longitude_deg, r.he_latitude_deg, r.he_longitude_deg].every((v) => v != null);
+    if (!ok) { rwyLines[i] = null; return; }
+    const p1 = [r.le_latitude_deg, r.le_longitude_deg];
+    const p2 = [r.he_latitude_deg, r.he_longitude_deg];
+    bounds.push(p1, p2);
+    const line = L.polyline([p1, p2], { color: "#222", weight: 6, opacity: 0.9 }).addTo(lmap);
+    line.on("click", () => selectRunway(i));
+    line.bindTooltip(`${r.le_ident} / ${r.he_ident}`, { sticky: true });
+    rwyLines[i] = line;
+    [[p1, p2, r.le_ident], [p2, p1, r.he_ident]].forEach(([end, other, ident]) => {
+      L.marker(beyond(end, other, 220), {
+        icon: L.divIcon({ className: "rwy-lbl", html: `<span>${esc(ident)}</span>`, iconSize: [44, 16], iconAnchor: [22, 8] }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(lmap);
+    });
+  });
 
-  const lines = segs.map(({ r, i, p1, p2 }) => {
-    const s1 = sc(p1), s2 = sc(p2);
-    const len = Math.hypot(s2.x - s1.x, s2.y - s1.y) || 1;
-    const ux = (s2.x - s1.x) / len, uy = (s2.y - s1.y) / len;
-    const cls = i === selectedRwy ? " active" : "";
-    const l1 = { x: s1.x - ux * 16, y: s1.y - uy * 16 };
-    const l2 = { x: s2.x + ux * 16, y: s2.y + uy * 16 };
-    return `
-      <g data-rwy="${i}">
-        <line class="map-hit" x1="${f(s1.x)}" y1="${f(s1.y)}" x2="${f(s2.x)}" y2="${f(s2.y)}"/>
-        <line class="map-rwy${cls}" x1="${f(s1.x)}" y1="${f(s1.y)}" x2="${f(s2.x)}" y2="${f(s2.y)}"/>
-        <text class="map-lbl${cls}" x="${f(l1.x)}" y="${f(l1.y)}" text-anchor="middle" dominant-baseline="middle">${esc(r.le_ident)}</text>
-        <text class="map-lbl${cls}" x="${f(l2.x)}" y="${f(l2.y)}" text-anchor="middle" dominant-baseline="middle">${esc(r.he_ident)}</text>
-      </g>`;
-  }).join("");
-
-  // Wind arrow: wind is reported as the direction it blows FROM, so the arrow starts upwind and points to the centre.
-  let windSvg = "";
-  if (wind) {
-    const rad = (wind.dir * Math.PI) / 180;
-    const at = (rr) => ({ x: S / 2 + rr * Math.sin(rad), y: S / 2 - rr * Math.cos(rad) });
-    const w0 = at(180), w1 = at(130), wt = at(196);
-    windSvg = `
-      <line class="wind-line" x1="${f(w0.x)}" y1="${f(w0.y)}" x2="${f(w1.x)}" y2="${f(w1.y)}" marker-end="url(#ah-w)"/>
-      <text class="wind-txt" x="${f(wt.x)}" y="${f(wt.y)}" text-anchor="middle" dominant-baseline="middle">${hdgStr(wind.dir)} / ${esc(wind.speed)} kt</text>`;
-  }
-
-  host.innerHTML = `
-    <svg viewBox="-30 -10 460 420" role="img" aria-label="Runway layout">
-      <defs>
-        <marker id="ah-n" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-n"/></marker>
-        <marker id="ah-w" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah-w"/></marker>
-      </defs>
-      <line class="map-n" x1="12" y1="52" x2="12" y2="16" marker-end="url(#ah-n)"/>
-      <text class="map-lbl" x="12" y="4" text-anchor="middle">N</text>
-      ${lines}
-      ${windSvg}
-    </svg>`;
+  if (bounds.length) lmap.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
+  styleRunways();
+  lmap.on("moveend zoomend resize", drawWind);
+  drawWind();
 }
 
-// ---- Runway diagram ----
+function styleRunways() {
+  rwyLines.forEach((l, i) => {
+    if (l) l.setStyle({ color: i === selectedRwy ? "#0b6bcb" : "#222" });
+  });
+}
+
+// ---- Wind arrows ----
+function updateWindReadout() {
+  const el = $("#wind-readout");
+  if (!el) return;
+  if (!wind) {
+    el.innerHTML = "<span class='muted'>No wind data yet. Live wind arrives with the METAR in phase 3. Use the test boxes to preview.</span>";
+  } else if (wind.speed < 1) {
+    el.textContent = "Wind: calm";
+  } else {
+    el.textContent = `Wind ${hdgStr(wind.dir)} at ${wind.speed} kt — blowing toward ${hdgStr((wind.dir + 180) % 360)}`;
+  }
+}
+
+function drawWind() {
+  if (!lmap) return;
+  if (windLayer) { windLayer.remove(); windLayer = null; }
+  if (!wind || wind.speed < 1) return;
+  windLayer = L.layerGroup().addTo(lmap);
+
+  const size = lmap.getSize();
+  const step = 66;
+  const rot = (wind.dir + 180) % 360;                 // arrows point where the wind is going
+  const px = Math.round(16 + Math.min(wind.speed, 40) * 0.35);
+  const svg = `<svg width="${px}" height="${px}" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)"><path d="M12 2 L19 21 L12 16.5 L5 21 Z"/></svg>`;
+  const icon = L.divIcon({ className: "warrow", html: svg, iconSize: [px, px], iconAnchor: [px / 2, px / 2] });
+
+  let row = 0;
+  for (let y = step / 2; y < size.y; y += step, row++) {
+    for (let x = step / 2 + (row % 2 ? step / 2 : 0); x < size.x; x += step) {
+      L.marker(lmap.containerPointToLatLng([x, y]), { icon, interactive: false, keyboard: false }).addTo(windLayer);
+    }
+  }
+}
+
+// ---- Runway diagram with taxiways ----
 function renderDiagram() {
   const host = $("#rwy-diagram");
-  if (!host) return;
+  if (!host || !current) return;
   const rs = current.runways;
   if (!rs.length) {
     host.innerHTML = "<p class='muted'>No runway data.</p>";
     return;
   }
   const r = rs[selectedRwy];
+  const jn = taxi.status === "ok"
+    ? taxi.data.runways.find((x) => x.le_ident === r.le_ident && x.he_ident === r.he_ident)
+    : null;
+
   const tabs = rs.map((x, i) =>
     `<button class="rtab${i === selectedRwy ? " active" : ""}" data-rwy="${i}">${esc(x.le_ident)}/${esc(x.he_ident)}</button>`).join("");
-  host.innerHTML = `<div class="rtabs">${tabs}</div>${diagramSvg(r)}${endInfo(r, "le", "A")}${endInfo(r, "he", "B")}${runwayInfo(r)}`;
+
+  let status = "";
+  if (taxi.status === "loading") {
+    status = `<p class="muted note">Loading taxiways from OpenStreetMap… the first lookup for an airport can take 10–30 s; later ones are cached.</p>`;
+  } else if (taxi.status === "error") {
+    status = `<p class="error note">Taxiway data unavailable: ${esc(taxi.error)}</p>`;
+  } else if (taxi.status === "ok") {
+    const when = taxi.data.source.retrieved_at ? new Date(taxi.data.source.retrieved_at).toLocaleDateString("en-GB") : "";
+    status = `<p class="muted note">Taxiways: OpenStreetMap contributors, retrieved ${esc(when)}. Positions are approximate. ${jn && jn.note ? esc(jn.note) : ""}</p>`;
+  }
+
+  host.innerHTML = `
+    <div class="rtabs">${tabs}</div>
+    ${diagramSvg(r, jn)}
+    ${status}
+    <p class="muted note">${esc(r.length_m)} m × ${esc(r.width_m)} m · ${esc(surfaceName(r.surface))} · ${r.lighted ? "lit" : "unlit"}.
+       Diagram runs ${esc(r.le_ident)} (left) → ${esc(r.he_ident)} (right); top is the left side travelling ${esc(r.le_ident)} → ${esc(r.he_ident)}.</p>
+    <div class="thr-grid">${thrInfo(r, "le")}${thrInfo(r, "he")}</div>
+    ${junctionTable(r, jn)}`;
 }
 
-function diagramSvg(r) {
-  const X0 = 50, X1 = 540, Y0 = 70, H = 44, L = X1 - X0;
-  const len = r.length_m || 0;
-  const px = (m) => (len && m ? Math.min(m / len, 0.4) * L : 0);
-  const dl = px(r.le_displaced_threshold_m), dh = px(r.he_displaced_threshold_m);
-  const mid = Y0 + H / 2, bottom = Y0 + H;
-  const ax = X0 + dl + 30, bx = X1 - dh - 30;
-  const badge = (x, y, t) =>
-    `<circle class="d-badge" cx="${x}" cy="${y}" r="12"/><text class="d-badge-t" x="${x}" y="${y}" dominant-baseline="central">${t}</text>`;
+function diagramSvg(r, jn) {
+  const X0 = 70, X1 = 550, L = X1 - X0, RH = 34, STUB = 16, GAP = 26;
+
+  // One item per label; a taxiway that crosses the runway gets a label on both sides
+  const items = [];
+  if (jn && jn.length_m) {
+    jn.junctions.forEach((j) => {
+      const x = X0 + Math.max(0, Math.min(1, j.distance_from_le_m / jn.length_m)) * L;
+      const sides = j.side === "both" ? ["top", "bottom"] : [j.side === "left" ? "top" : "bottom"];
+      sides.forEach((side) => items.push({ ref: j.ref, x, side }));
+    });
+  }
+
+  // Stack labels on extra rows when they would overlap
+  const assign = (list) => {
+    list.sort((a, b) => a.x - b.x);
+    const edge = [];
+    list.forEach((it) => {
+      it.w = Math.max(26, it.ref.length * 8 + 12);
+      let k = 0;
+      while (edge[k] !== undefined && it.x - it.w / 2 < edge[k] + 4) k++;
+      it.level = k;
+      edge[k] = it.x + it.w / 2;
+    });
+    return Math.max(edge.length, 1);
+  };
+  const top = items.filter((i) => i.side === "top");
+  const bot = items.filter((i) => i.side === "bottom");
+  const nT = assign(top), nB = assign(bot);
+
+  const Ry = 44 + STUB + 24 + (nT - 1) * GAP;      // runway top edge
+  const By = Ry + RH;                              // runway bottom edge
+  const H = By + STUB + 24 + (nB - 1) * GAP + 24;
+  const mid = Ry + RH / 2;
+
+  const label = (it) => {
+    const cy = it.side === "top" ? Ry - STUB - 12 - it.level * GAP : By + STUB + 12 + it.level * GAP;
+    const edgeY = it.side === "top" ? Ry : By;
+    const lineEnd = it.side === "top" ? cy + 12 : cy - 12;
+    return `
+      <line class="t-stub" x1="${it.x.toFixed(1)}" y1="${edgeY}" x2="${it.x.toFixed(1)}" y2="${lineEnd}"/>
+      <rect class="t-box" x="${(it.x - it.w / 2).toFixed(1)}" y="${cy - 12}" width="${it.w}" height="24" rx="4"/>
+      <text class="t-txt" x="${it.x.toFixed(1)}" y="${cy}">${esc(it.ref)}</text>`;
+  };
+
+  // North arrow, rotated into the diagram's frame (runway axis points right)
+  let north = "";
+  if (r.le_heading_deg_true != null) {
+    const h = (r.le_heading_deg_true * Math.PI) / 180;
+    const nx = Math.cos(h), ny = -Math.sin(h);
+    const cx = 596, cy = mid;
+    north = `
+      <line class="d-n" x1="${(cx - nx * 12).toFixed(1)}" y1="${(cy - ny * 12).toFixed(1)}" x2="${(cx + nx * 12).toFixed(1)}" y2="${(cy + ny * 12).toFixed(1)}" marker-end="url(#d-ah)"/>
+      <text class="d-n-t" x="${(cx + nx * 24).toFixed(1)}" y="${(cy + ny * 24).toFixed(1)}">N</text>`;
+  }
 
   return `
-    <svg viewBox="0 0 620 200" class="d-svg" role="img" aria-label="Runway diagram">
-      <line class="d-dim" x1="${X0}" y1="${Y0 - 24}" x2="${X1}" y2="${Y0 - 24}"/>
-      <line class="d-dim" x1="${X0}" y1="${Y0 - 30}" x2="${X0}" y2="${Y0 - 18}"/>
-      <line class="d-dim" x1="${X1}" y1="${Y0 - 30}" x2="${X1}" y2="${Y0 - 18}"/>
-      <text class="d-dim-t" x="${(X0 + X1) / 2}" y="${Y0 - 32}">${esc(r.length_m)} m (${esc(r.length_ft)} ft)</text>
+    <svg viewBox="0 0 620 ${H}" class="d-svg" role="img" aria-label="Runway diagram with taxiways">
+      <defs><marker id="d-ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8aa0b3"/></marker></defs>
+      <line class="d-dim" x1="${X0}" y1="22" x2="${X1}" y2="22"/>
+      <line class="d-dim" x1="${X0}" y1="16" x2="${X0}" y2="28"/>
+      <line class="d-dim" x1="${X1}" y1="16" x2="${X1}" y2="28"/>
+      <text class="d-dim-t" x="${(X0 + X1) / 2}" y="14">${esc(r.length_m)} m (${esc(r.length_ft)} ft)</text>
 
-      <rect class="d-rwy" x="${X0}" y="${Y0}" width="${L}" height="${H}"/>
-      ${dl ? `<rect class="d-disp" x="${X0}" y="${Y0}" width="${dl}" height="${H}"/>` : ""}
-      ${dh ? `<rect class="d-disp" x="${X1 - dh}" y="${Y0}" width="${dh}" height="${H}"/>` : ""}
-      <line class="d-cl" x1="${X0 + dl + 60}" y1="${mid}" x2="${X1 - dh - 60}" y2="${mid}"/>
-      <line class="d-thr" x1="${X0 + dl}" y1="${Y0}" x2="${X0 + dl}" y2="${bottom}"/>
-      <line class="d-thr" x1="${X1 - dh}" y1="${Y0}" x2="${X1 - dh}" y2="${bottom}"/>
-      <text class="d-num" x="${X0 + dl + 14}" y="${mid}" text-anchor="start" dominant-baseline="central">${esc(r.le_ident)}</text>
-      <text class="d-num" x="${X1 - dh - 14}" y="${mid}" text-anchor="end" dominant-baseline="central">${esc(r.he_ident)}</text>
+      <rect class="d-rwy" x="${X0}" y="${Ry}" width="${L}" height="${RH}"/>
+      <line class="d-cl" x1="${X0 + 70}" y1="${mid}" x2="${X1 - 70}" y2="${mid}"/>
+      <text class="d-num" x="${X0 + 10}" y="${mid}" text-anchor="start" dominant-baseline="central">${esc(r.le_ident)}</text>
+      <text class="d-num" x="${X1 - 10}" y="${mid}" text-anchor="end" dominant-baseline="central">${esc(r.he_ident)}</text>
 
-      <line class="d-lead" x1="${ax}" y1="${bottom + 30}" x2="${ax}" y2="${bottom}"/><circle class="d-dot" cx="${ax}" cy="${bottom}" r="3"/>${badge(ax, bottom + 42, "A")}
-      <line class="d-lead" x1="${bx}" y1="${bottom + 30}" x2="${bx}" y2="${bottom}"/><circle class="d-dot" cx="${bx}" cy="${bottom}" r="3"/>${badge(bx, bottom + 42, "B")}
-      <line class="d-lead" x1="${X1 + 30}" y1="${mid}" x2="${X1}" y2="${mid}"/><circle class="d-dot" cx="${X1}" cy="${mid}" r="3"/>${badge(X1 + 42, mid, "C")}
+      ${items.map(label).join("")}
+      ${north}
     </svg>`;
 }
 
-function endInfo(r, end, letter) {
+function thrInfo(r, end) {
   const elevFt = r[`${end}_elevation_ft`];
   const disp = r[`${end}_displaced_threshold_m`];
   const lat = r[`${end}_latitude_deg`], lon = r[`${end}_longitude_deg`];
   return `
-    <div class="leg"><span class="badge">${letter}</span><div>
-      <b>Threshold ${esc(r[`${end}_ident`])}</b> <span class="muted">· heading ${hdgStr(r[`${end}_heading_deg_true`])} true</span><br>
-      Elevation ${elevFt != null ? `${esc(elevFt)} ft (${esc(r[`${end}_elevation_m`])} m)` : "—"} · Displaced threshold ${disp ? `${esc(disp)} m` : "none"}<br>
+    <div class="thr">
+      <b>Threshold ${esc(r[`${end}_ident`])}</b> <span class="muted">· ${hdgStr(r[`${end}_heading_deg_true`])} true</span><br>
+      Elevation ${elevFt != null ? `${esc(elevFt)} ft (${esc(r[`${end}_elevation_m`])} m)` : "—"}<br>
+      Displaced threshold: ${disp ? `${esc(disp)} m` : "none"}<br>
       <span class="muted">${lat != null && lon != null ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : "no coordinates"}</span>
-    </div></div>`;
+    </div>`;
 }
 
-function runwayInfo(r) {
+function junctionTable(r, jn) {
+  if (!jn) return "";
+  if (!jn.junctions.length) {
+    return `<p class="muted note">No named taxiways found touching this runway in OpenStreetMap.</p>`;
+  }
+  const rows = jn.junctions.map((j) => `
+    <tr><td><b>${esc(j.ref)}</b></td>
+        <td>${j.side === "both" ? "crosses" : esc(j.side)}</td>
+        <td class="num">${esc(j.distance_from_le_m)} m</td>
+        <td class="num">${esc(j.distance_to_he_m)} m</td></tr>`).join("");
   return `
-    <div class="leg"><span class="badge">C</span><div>
-      <b>Runway</b><br>
-      ${esc(r.length_m)} m × ${esc(r.width_m)} m · ${esc(surfaceName(r.surface))} · ${r.lighted ? "lit" : "unlit"}<br>
-      <span class="muted">Diagram not to scale. Declared distances (TORA/LDA) are not in this data set.</span>
-    </div></div>`;
+    <div class="table-scroll short">
+      <table>
+        <thead><tr><th>Taxiway</th><th>Side</th><th class="num">From ${esc(r.le_ident)} threshold</th><th class="num">To ${esc(r.he_ident)} end</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <p class="muted note">Left/right as seen travelling ${esc(r.le_ident)} → ${esc(r.he_ident)}. Distances are measured from OSM geometry, not declared distances. Use the AIP for TORA/LDA.</p>`;
 }
 
 // ---- Events ----
 $("#airport-result").addEventListener("click", (e) => {
   const rw = e.target.closest("[data-rwy]");
-  if (rw && current) {
-    selectedRwy = Number(rw.dataset.rwy);
-    renderRunwayTable();
-    renderMap();
-    renderDiagram();
-    return;
-  }
-  if (e.target.closest("#open-metar")) showTab("metar");
+  if (rw && current) { selectRunway(Number(rw.dataset.rwy)); return; }
+  if (e.target.closest("#open-metar")) { showTab("metar"); return; }
+  if (e.target.closest("#wt-clear")) window.setWind(null);
+});
+
+$("#airport-result").addEventListener("submit", (e) => {
+  if (e.target.id !== "wind-test") return;
+  e.preventDefault();
+  const dir = parseInt($("#wt-dir").value, 10);
+  const spd = parseInt($("#wt-spd").value, 10);
+  if (!Number.isNaN(dir)) window.setWind(dir, Number.isNaN(spd) ? 10 : spd);
 });
 
 $("#airport-form").addEventListener("submit", (e) => {

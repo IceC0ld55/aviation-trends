@@ -130,3 +130,9 @@ def get_airport(code: str):
         "frequencies": [dict(f) for f in freqs],
         "sources": sources,
     }
+
+
+# Taxiway endpoint lives in its own module
+from .taxiways import router as taxiway_router  # noqa: E402
+
+app.include_router(taxiway_router)
