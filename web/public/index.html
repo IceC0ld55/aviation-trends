@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aviation Stack</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>&#9992; Aviation Stack</h1>
+    <nav id="tabs">
+      <button data-tab="favourites">Favourites</button>
+      <button data-tab="metar">METAR / TAF</button>
+      <button data-tab="map">Map</button>
+      <button data-tab="airport" class="active">Airport</button>
+      <button data-tab="radar">Radar</button>
+      <button data-tab="history">Radar History</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-favourites" class="tab" hidden><p class="soon">Favourites: coming in phase 5.</p></section>
+    <section id="tab-metar" class="tab" hidden><p class="soon">METAR / TAF: coming in phase 3.</p></section>
+    <section id="tab-map" class="tab" hidden><p class="soon">Map: coming in phase 4.</p></section>
+
+    <section id="tab-airport" class="tab">
+      <form id="airport-form">
+        <input id="airport-code" type="text" placeholder="ICAO or IATA, e.g. EDDM" maxlength="8" autocomplete="off">
+        <button type="submit">Look up</button>
+      </form>
+      <div id="airport-result"></div>
+    </section>
+
+    <section id="tab-radar" class="tab" hidden><p class="soon">Radar: coming in phase 7.</p></section>
+    <section id="tab-history" class="tab" hidden><p class="soon">Radar History: coming in phase 8.</p></section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

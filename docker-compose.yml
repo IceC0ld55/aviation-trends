@@ -1,0 +1,25 @@
+services:
+  api:
+    build: ./api
+    container_name: aviation-api
+    restart: unless-stopped
+    environment:
+      - DB_PATH=/data/aviation.db
+    volumes:
+      - ./data:/data              # database persists on the host
+      - ./api/app:/srv/app        # dev: edit code on host, container sees it
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "127.0.0.1:8000:8000"     # only reachable from inside the LXC (for curl tests)
+
+  web:
+    image: nginx:alpine
+    container_name: aviation-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    volumes:
+      - ./web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./web/public:/usr/share/nginx/html:ro
+    ports:
+      - "8080:80"                 # the site: http://<LXC-IP>:8080
