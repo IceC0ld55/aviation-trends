@@ -3,41 +3,82 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aviation Stack</title>
-  <link rel="stylesheet" href="vendor/leaflet.css">
-  <link rel="stylesheet" href="style.css">
+  <title>Aviation</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/vendor/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
-    <h1>&#9992; Aviation Stack</h1>
+    <a id="brand" class="brand" href="/airport" title="Airport">
+      <svg class="brand-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 4c1.1 0 1.8 1.2 1.8 2.6V12l9.2 5.6v2.4l-9.2-2.6v5.3l2.8 2v2.2L16 26l-4.6 1v-2.2l2.8-2v-5.3L5 20v-2.4l9.2-5.6V6.6C14.2 5.2 14.9 4 16 4z"/></svg>
+      <span id="brand-text">Aviation</span>
+    </a>
+
     <nav id="tabs">
-      <button data-tab="favourites">Favourites</button>
-      <button data-tab="metar">METAR / TAF</button>
-      <button data-tab="map">Map</button>
-      <button data-tab="airport" class="active">Airport</button>
-      <button data-tab="radar">Radar</button>
-      <button data-tab="history">Radar History</button>
+      <div class="nav-item">
+        <button class="nav-main" data-tab="map">Map</button>
+      </div>
+
+      <div class="nav-item has-menu has-active">
+        <button class="nav-main active" data-tab="airport">Airport <span class="caret">&#9662;</span></button>
+        <div class="menu">
+          <button data-tab="saved">Saved</button>
+        </div>
+      </div>
+
+      <div class="nav-item">
+        <button class="nav-main" data-tab="metar">METAR</button>
+      </div>
+      <div class="nav-item">
+        <button class="nav-main" data-tab="taf">TAF</button>
+      </div>
+      <div class="nav-item">
+        <button class="nav-main" data-tab="notams">NOTAMS</button>
+      </div>
+
+      <div class="nav-item has-menu">
+        <button class="nav-main" data-tab="radar">Radar <span class="caret">&#9662;</span></button>
+        <div class="menu">
+          <button data-tab="history">History</button>
+        </div>
+      </div>
     </nav>
+
+    <button id="settings-btn" class="cog" type="button" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
+    </button>
   </header>
 
   <main>
-    <section id="tab-favourites" class="tab" hidden><p class="soon">Favourites: coming in phase 5.</p></section>
-    <section id="tab-metar" class="tab" hidden><p class="soon">METAR / TAF: coming in phase 3.</p></section>
-    <section id="tab-map" class="tab" hidden><p class="soon">Map: coming in phase 4.</p></section>
-
-    <section id="tab-airport" class="tab">
-      <form id="airport-form">
-        <input id="airport-code" type="text" placeholder="ICAO or IATA, e.g. EDDM" maxlength="8" autocomplete="off">
-        <button type="submit">Look up</button>
-      </form>
-      <div id="airport-result"></div>
+    <section id="tab-map" class="tab" hidden>
+      <div id="big-map" class="bigmap"></div>
     </section>
 
+    <section id="tab-airport" class="tab">
+      <div class="card ap-head">
+        <div class="ap-title" id="ap-title"><span class="airport-name muted">Airport</span></div>
+        <form id="airport-form">
+          <input id="airport-code" type="text" placeholder="ICAO or IATA, e.g. EDDM" maxlength="8" autocomplete="off">
+          <button type="submit">Look up</button>
+        </form>
+      </div>
+      <div id="airport-result"></div>
+    </section>
+    <section id="tab-saved" class="tab" hidden><p class="soon">Saved airports: coming in phase 5.</p></section>
+
+    <section id="tab-metar" class="tab" hidden><p class="soon">METAR: coming next.</p></section>
+    <section id="tab-taf" class="tab" hidden><p class="soon">TAF: coming next.</p></section>
+    <section id="tab-notams" class="tab" hidden><p class="soon">NOTAMS: coming later.</p></section>
+
     <section id="tab-radar" class="tab" hidden><p class="soon">Radar: coming in phase 7.</p></section>
-    <section id="tab-history" class="tab" hidden><p class="soon">Radar History: coming in phase 8.</p></section>
+    <section id="tab-history" class="tab" hidden><p class="soon">Radar history: coming in phase 8.</p></section>
+
+    <section id="tab-settings" class="tab" hidden><div id="settings-root"></div></section>
   </main>
 
-  <script src="vendor/leaflet.js"></script>
-  <script src="app.js"></script>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/config.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

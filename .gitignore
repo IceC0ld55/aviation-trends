@@ -5,3 +5,4 @@ node_modules/
 sshkey_aviation*
 id_ed25519*
 *.pem
+web/public/config.js

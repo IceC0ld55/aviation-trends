@@ -1,85 +1,126 @@
+"""main.py - the entry point of the API.
+ 
+This file creates the FastAPI app, defines the two core endpoints
+(/api/health and /api/airports/{code}) and plugs in the other modules
+(taxiways, mapdata, airspace) as "routers".
+ 
+Mental model: the browser calls a URL -> FastAPI finds the function decorated
+with that URL -> the function returns a dict -> FastAPI turns it into JSON.
+"""
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
-
-from fastapi import FastAPI, HTTPException
-from timezonefinder import TimezoneFinder
-
+from zoneinfo import ZoneInfo          # knows time zones like "Europe/Berlin"
+ 
+from fastapi import FastAPI, HTTPException   # HTTPException = send an error like 404
+from timezonefinder import TimezoneFinder    # coordinates -> time zone name
+ 
 from .db import get_conn, init_db
-
+ 
+# Hand-curated extra data (FIR names etc.) that OurAirports does not provide.
+# Path(__file__).parent = the folder this file is in; we read the JSON next to it.
+# The result is a dict like {"EDDM": {"fir": "EDMM", "fir_name": "..."}, ...}.
 EXTRA = json.loads((Path(__file__).parent / "airport_extra.json").read_text(encoding="utf-8"))
-_tf = None  # created on first use (loading the time zone data takes a moment)
-
-
+ 
+# The (slow to load) time zone finder is created lazily: None until first needed.
+_tf = None
+ 
+ 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()  # make sure tables exist on startup
+    """Runs code at app startup (before `yield`) and shutdown (after `yield`).
+ 
+    Here we only need startup: make sure the database tables exist.
+    """
+    init_db()
     yield
-
-
+ 
+ 
+# Create the application. `title` shows up in the auto-generated docs
+# at /docs. lifespan= wires in the startup function above.
 app = FastAPI(title="Aviation Stack API", lifespan=lifespan)
-
-
+ 
+ 
 def ft_to_m(ft):
+    """Convert feet to whole metres (1 ft = 0.3048 m). Passes None through unchanged."""
     return None if ft is None else round(ft * 0.3048)
-
-
+ 
+ 
 def tz_for(lat, lon):
-    """Time zone name + current UTC offset for a coordinate."""
-    global _tf
+    """Return the time zone for a coordinate: name, abbreviation, current UTC offset.
+ 
+    Example result: {"name": "Europe/Berlin", "abbr": "CET", "offset_minutes": 60}
+    Returns None if the coordinate is missing or no zone is found (e.g. open sea).
+    """
+    global _tf                          # we assign to the module-level _tf below
     if lat is None or lon is None:
         return None
-    if _tf is None:
+    if _tf is None:                     # first call only: load the zone database (slow)
         _tf = TimezoneFinder()
-    name = _tf.timezone_at(lat=lat, lng=lon)
+    name = _tf.timezone_at(lat=lat, lng=lon)   # note: the library calls longitude "lng"
     if not name:
         return None
-    now = datetime.now(ZoneInfo(name))
+    now = datetime.now(ZoneInfo(name))  # current local time there (handles daylight saving)
     return {
         "name": name,
-        "abbr": now.tzname(),
+        "abbr": now.tzname(),           # e.g. CET or CEST
+        # utcoffset() is a time difference; convert seconds -> minutes.
         "offset_minutes": int(now.utcoffset().total_seconds() // 60),
     }
-
-
+ 
+ 
 def runway_out(r):
-    d = dict(r)
+    """Prepare one runway database row for the JSON response, adding metric values.
+ 
+    The database stores feet; we keep those AND add *_m metre versions.
+    """
+    d = dict(r)                         # sqlite Row -> normal dict we can modify
     for key in ("length", "width"):
-        d[f"{key}_m"] = ft_to_m(d[f"{key}_ft"])
-    for end in ("le", "he"):
+        d[f"{key}_m"] = ft_to_m(d[f"{key}_ft"])        # adds length_m, width_m
+    for end in ("le", "he"):            # both runway ends
         d[f"{end}_displaced_threshold_m"] = ft_to_m(d[f"{end}_displaced_threshold_ft"])
         d[f"{end}_elevation_m"] = ft_to_m(d[f"{end}_elevation_ft"])
     return d
-
-
+ 
+ 
+# @app.get("/path") is a "decorator": it registers the function below as the
+# handler for GET requests to that URL.
 @app.get("/api/health")
 def health():
+    """Simple 'is the API alive and does the DB have data?' check."""
     with get_conn() as conn:
         n = conn.execute("SELECT COUNT(*) FROM airports").fetchone()[0]
     return {"status": "ok", "airports_loaded": n}
-
-
+ 
+ 
+# {code} in the URL is a variable; FastAPI passes it in as the `code` argument.
+# e.g. GET /api/airports/EDDM  ->  get_airport("EDDM")
 @app.get("/api/airports/{code}")
 def get_airport(code: str):
-    """Look up by ICAO/ident (EDDM), or IATA (MUC)."""
-    code = code.strip().upper()
+    """Look up by ICAO/ident (EDDM), or IATA (MUC); return airport, runways, frequencies, sources."""
+    code = code.strip().upper()         # tolerate "  eddm " typed by a human
     with get_conn() as conn:
+        # Match the code against any of the three columns. If several match,
+        # `ORDER BY (ident = ?) DESC` puts an exact ident match first
+        # (True sorts above False), and LIMIT 1 keeps just that one row.
         airport = conn.execute(
             """SELECT * FROM airports
                WHERE ident = ? OR icao_code = ? OR iata_code = ?
                ORDER BY (ident = ?) DESC LIMIT 1""",
-            (code, code, code, code),
-        ).fetchone()
+            (code, code, code, code),   # one value per "?" above, in order
+        ).fetchone()                    # fetchone = first row, or None if nothing found
         if airport is None:
+            # Stops the function and sends an HTTP 404 error to the caller.
             raise HTTPException(status_code=404, detail=f"No airport found for '{code}'")
-
-        ident = airport["ident"]
+ 
+        ident = airport["ident"]        # use the canonical ID for the follow-up queries
+ 
+        # Open runways only (closed = 0), longest first.
         runways = conn.execute(
             "SELECT * FROM runways WHERE airport_ident = ? AND closed = 0 ORDER BY length_ft DESC, le_ident",
-            (ident,),
-        ).fetchall()
+            (ident,),                   # the trailing comma makes it a 1-item tuple
+        ).fetchall()                    # fetchall = list of all rows
         freqs = conn.execute(
             """SELECT type, description, frequency_mhz FROM frequencies
                WHERE airport_ident = ? ORDER BY type, frequency_mhz""",
@@ -88,18 +129,24 @@ def get_airport(code: str):
         country = conn.execute(
             "SELECT name FROM countries WHERE code = ?", (airport["iso_country"],)
         ).fetchone()
+        # When was the OurAirports data last imported? (stored by importer.py)
         imported = conn.execute(
             "SELECT value FROM meta WHERE key = 'ourairports_imported_at'"
         ).fetchone()
-
+ 
+    # Build the response. The connection is closed by now, which is fine because
+    # we already pulled everything we need out of the database.
     a = dict(airport)
     a["elevation_m"] = ft_to_m(a["elevation_ft"])
     a["country_name"] = country["name"] if country else None
     a["timezone"] = tz_for(a["latitude_deg"], a["longitude_deg"])
+    # FIR (flight information region) from the hand-made JSON file.
+    # .get(ident, {}) -> empty dict if this airport is not in the file.
     extra = EXTRA.get(a["ident"], {})
     a["fir"] = extra.get("fir")
     a["fir_name"] = extra.get("fir_name")
-
+ 
+    # Data provenance: tells the front end where each piece of info came from.
     sources = [
         {
             "name": "OurAirports",
@@ -114,7 +161,7 @@ def get_airport(code: str):
             "retrieved_at": None,
         },
     ]
-    if a["fir"]:
+    if a["fir"]:                        # only list the manual file if it contributed data
         sources.append(
             {
                 "name": "Hand-curated file (airport_extra.json)",
@@ -123,16 +170,25 @@ def get_airport(code: str):
                 "retrieved_at": None,
             }
         )
-
+ 
+    # The returned dict is converted to JSON automatically by FastAPI.
     return {
         "airport": a,
         "runways": [runway_out(r) for r in runways],
         "frequencies": [dict(f) for f in freqs],
         "sources": sources,
     }
-
-
-# Taxiway endpoint lives in its own module
+ 
+ 
+# ---------- Plug in the other modules ----------
+# Each of these modules defines its own `router` (a bundle of endpoints).
+# include_router attaches those endpoints to the main app.
+# The imports sit at the BOTTOM on purpose: those modules may import things from
+# this file, and importing them only after `app` exists avoids a circular-import
+# crash. `# noqa: E402` just tells the code-style checker "yes, I know".
 from .taxiways import router as taxiway_router  # noqa: E402
-
-app.include_router(taxiway_router)
+from .mapdata import router as map_router       # noqa: E402
+from .airspace import router as airspace_router  # noqa: E402
+ 
+for _router in (taxiway_router, map_router, airspace_router):
+    app.include_router(_router)         # same effect as three separate calls
