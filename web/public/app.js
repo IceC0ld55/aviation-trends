@@ -227,8 +227,8 @@ async function loadCountries() {
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || res.statusText);
     el.innerHTML = d.countries.length
-      ? `<table><thead><tr><th>Country</th><th class="num">Airspaces</th><th></th></tr></thead><tbody>${d.countries.map((c) => `
-          <tr><td>${esc(COUNTRY_NAME[c.code] || c.code)} <span class="muted">${esc(c.code)}</span></td><td class="num">${esc(c.count)}</td>
+      ? `<table><thead><tr><th>Country</th><th class="num">Airspaces</th><th class="num">Waypoints</th><th></th></tr></thead><tbody>${d.countries.map((c) => `
+          <tr><td>${esc(COUNTRY_NAME[c.code] || c.code)} <span class="muted">${esc(c.code)}</span></td><td class="num">${esc(c.count)}</td><td class="num">${esc(c.waypoints ?? 0)}</td>
               <td class="num"><button type="button" data-act="cc-update" data-cc="${esc(c.code)}">Update</button>
                               <button type="button" data-act="cc-remove" data-cc="${esc(c.code)}">Remove</button></td></tr>`).join("")}</tbody></table>`
       : "<p class='muted pad'>No airspace data installed yet.</p>";
@@ -253,7 +253,7 @@ async function airspaceAction(kind, cc) {
     const res = await fetch(url, { method: kind === "remove" ? "DELETE" : "POST" });
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || res.statusText);
-    say(kind === "remove" ? `${code} removed.` : `${code}: ${d.count} airspaces imported.`);
+    say(kind === "remove" ? `${code} removed.` : `${code}: ${d.count} airspaces and ${d.waypoints ?? 0} waypoints imported.`);
     loadCountries();
     if (airOn) loadAirspace();
   } catch (e) {
@@ -504,6 +504,131 @@ const AIR_BADGE_ORDER = ["P", "R", "D", "WARN", "para", "glide", "TRA", "TSA", "
 const AIR_LEGEND = [3, 1, 2, "para", 21, 28, 13, 6, 5, 8, 25];
 
 let airOn = false, airBtn = null, airPanel = null, airLayer = null, airBadges = null;
+let airMenu = null, wpLayer = null, wpAbort = null, wpData = [];
+
+// What the dropdown under the tower button switches on and off (remembered in this browser)
+const AIRFILTER_KEY = "aviation.airfilter.v1";
+const airFilter = { classes: { A: true, B: true, C: true, D: true, E: true, F: true, G: false }, special: true, waypoints: true };
+try {
+  const saved = JSON.parse(localStorage.getItem(AIRFILTER_KEY) || "{}");
+  Object.assign(airFilter.classes, saved.classes || {});
+  if ("special" in saved) airFilter.special = !!saved.special;
+  if ("waypoints" in saved) airFilter.waypoints = !!saved.waypoints;
+} catch (e) { /* use defaults */ }
+function saveAirFilter() {
+  try { localStorage.setItem(AIRFILTER_KEY, JSON.stringify(airFilter)); } catch (e) { /* private mode */ }
+}
+
+const AIR_G = { color: "#78909c", w: 1.2, dash: "3 5" };      // class G: faint outline only, and only when ticked
+
+// Waypoint symbols: VFR reporting points (triangle) and navaids (VOR hexagon, NDB circle, DME/TACAN square)
+const WP_RPP = "#37474f", WP_NAV = "#0d47a1";
+function wpSymbol(kind, compulsory) {
+  const open = `<svg viewBox="0 0 16 16" width="14" height="14">`;
+  if (kind === "rpp") {
+    return `${open}<path d="M8 2L14 13H2Z" fill="${compulsory ? WP_RPP : "#fff"}" stroke="${WP_RPP}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+  }
+  if (kind === "vor") {
+    return `${open}<path d="M8 1.5L13.5 4.7V11.3L8 14.5L2.5 11.3V4.7Z" fill="#fff" stroke="${WP_NAV}" stroke-width="1.8"/><circle cx="8" cy="8" r="1.6" fill="${WP_NAV}"/></svg>`;
+  }
+  if (kind === "ndb") {
+    return `${open}<circle cx="8" cy="8" r="5.5" fill="#fff" stroke="${WP_NAV}" stroke-width="1.8" stroke-dasharray="2 2"/><circle cx="8" cy="8" r="1.6" fill="${WP_NAV}"/></svg>`;
+  }
+  return `${open}<rect x="3" y="3" width="10" height="10" fill="#fff" stroke="${WP_NAV}" stroke-width="1.8"/><circle cx="8" cy="8" r="1.4" fill="${WP_NAV}"/></svg>`;
+}
+const navClass = (sub) => (sub === 2 ? "ndb" : sub >= 3 && sub <= 8 ? "vor" : "dme");
+
+function wpLegend() {
+  const row = (sym, text) => `<div class="lg-row"><span class="lg-badge">${sym}</span><span class="lg-t">${text}</span></div>`;
+  return row(wpSymbol("rpp", true), "VFR reporting point (compulsory)")
+    + row(wpSymbol("rpp", false), "VFR reporting point (on request)")
+    + row(wpSymbol("vor"), "VOR, VOR-DME, VORTAC")
+    + row(wpSymbol("ndb"), "NDB")
+    + row(wpSymbol("dme"), "DME, TACAN");
+}
+
+function airMenuHtml() {
+  const classes = ["A", "B", "C", "D", "E", "F", "G"].map((k) => {
+    const c = AIR_CLASS[k];
+    const sw = c ? `<span class="lg-sw" style="background:${c.color}33;border-color:${c.color}"></span>` : `<span class="lg-sw lg-none"></span>`;
+    return `<label class="am-row"><input type="checkbox" data-aclass="${k}"${airFilter.classes[k] ? " checked" : ""}>${sw}<b>${k}</b></label>`;
+  }).join("");
+  return `<div class="am-title">Airspace class</div>${classes}
+    <div class="am-sep"></div>
+    <label class="am-row"><input type="checkbox" data-aspecial="1"${airFilter.special ? " checked" : ""}><span class="am-sym">${airBadgeHtml(AIR_SPECIAL[1])}</span><span>Special areas</span></label>
+    <label class="am-row"><input type="checkbox" data-awp="1"${airFilter.waypoints ? " checked" : ""}><span class="am-sym">${wpSymbol("rpp", true)}</span><span>Waypoints</span></label>`;
+}
+
+function onAirMenuChange(e) {
+  const d = e.target.dataset || {};
+  if (d.aclass) airFilter.classes[d.aclass] = e.target.checked;
+  else if (d.aspecial) airFilter.special = e.target.checked;
+  else if (d.awp) airFilter.waypoints = e.target.checked;
+  else return;
+  saveAirFilter();
+  drawAirspace();                                  // classes and special areas: redraw what is already loaded
+  if (d.awp) loadWaypoints();
+}
+
+async function loadWaypoints() {
+  if (!bigMap || !airOn) return;
+  if (!airFilter.waypoints) {
+    wpData = [];
+    if (wpLayer) wpLayer.clearLayers();
+    return;
+  }
+  const b = bigMap.getBounds().pad(0.15);
+  const q = new URLSearchParams({
+    south: b.getSouth().toFixed(4), north: b.getNorth().toFixed(4),
+    west: b.getWest().toFixed(4), east: b.getEast().toFixed(4),
+  });
+  if (wpAbort) wpAbort.abort();
+  wpAbort = new AbortController();
+  try {
+    const res = await fetch(`/api/map/waypoints?${q}`, { signal: wpAbort.signal });
+    if (!res.ok) return;
+    const body = await res.json();
+    if (!airOn) return;
+    wpData = body.waypoints;
+    drawWaypoints();
+  } catch (e) {
+    /* aborted by a newer request, or offline: keep what is on screen */
+  }
+}
+
+function drawWaypoints() {
+  if (!bigMap || !wpLayer) return;
+  wpLayer.clearLayers();
+  if (!airOn || !airFilter.waypoints) return;
+  const view = bigMap.getBounds();
+  const placed = [];
+  const hit = (p, q) => p.x < q.x + q.w + 2 && q.x < p.x + p.w + 2 && p.y < q.y + q.h + 2 && q.y < p.y + p.h + 2;
+  const order = (w) => (w.kind === "nav" ? 0 : w.compulsory ? 1 : 2);   // navaids get their label first
+  [...wpData].sort((a, b) => order(a) - order(b)).forEach((w) => {
+    const ll = L.latLng(w.lat, w.lon);
+    if (!view.contains(ll)) return;
+    const kind = w.kind === "nav" ? navClass(w.subtype) : "rpp";
+    const text = w.kind === "nav" ? (w.ident || w.name) : w.name;
+    const pt = bigMap.latLngToContainerPoint(ll);
+    const box = { x: pt.x - 7, y: pt.y - 8, w: 18 + Math.round((text || "").length * 6.3) + 6, h: 16 };
+    const showLabel = !!text && !placed.some((p) => hit(box, p));     // the symbol always shows; the label only if it fits
+    if (showLabel) placed.push(box);
+    const elev = w.elevation_m != null ? `Elevation ${esc(Math.round(w.elevation_m))} m` : "";
+    const popup = w.kind === "nav"
+      ? `<div class="apt-pop"><b>${esc(w.ident || "")}${w.ident ? " · " : ""}${esc(w.name)}</b><br>${esc(w.subtype_name || "Navaid")}${w.freq ? " · " + esc(w.freq) : ""}<br><span class="apt-sub">${w.range_nm ? "Range " + esc(Math.round(w.range_nm)) + " NM · " : ""}${elev}</span></div>`
+      : `<div class="apt-pop"><b>${esc(w.name)}</b><br>VFR reporting point · ${w.compulsory ? "compulsory" : "on request"}<br><span class="apt-sub">${elev}</span></div>`;
+    L.marker(ll, {
+      icon: L.divIcon({
+        className: "wp-wrap",
+        html: `<div class="wp">${wpSymbol(kind, w.compulsory)}${showLabel ? `<span class="wp-l">${esc(text)}</span>` : ""}</div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+      }),
+      zIndexOffset: w.kind === "nav" ? 50 : 0,
+      title: text || "",
+    }).bindPopup(popup).addTo(wpLayer);
+  });
+}
 let airData = [], airAbort = null, airTimer = null;
 
 function airKind(a) {
@@ -514,9 +639,14 @@ function airKind(a) {
 
 function airStyle(a) {
   const sp = airKind(a);
-  if (sp) return { color: sp.color, weight: 1.6, opacity: 0.9, dashArray: sp.dash, fillColor: sp.color, fillOpacity: sp.fill };
+  if (sp) {
+    if (!airFilter.special) return null;
+    return { color: sp.color, weight: 1.6, opacity: 0.9, dashArray: sp.dash, fillColor: sp.color, fillOpacity: sp.fill };
+  }
+  if (!a.class || !airFilter.classes[a.class]) return null;
   const c = AIR_CLASS[a.class];
   if (c) return { color: c.color, weight: c.w, opacity: 0.9, fillColor: c.color, fillOpacity: c.fill };
+  if (a.class === "G") return { color: AIR_G.color, weight: AIR_G.w, opacity: 0.8, dashArray: AIR_G.dash, fillColor: AIR_G.color, fillOpacity: 0.02 };
   return null;
 }
 
@@ -540,6 +670,7 @@ function airPanelHtml() {
     <div class="air-body">
       <h4>ICAO class</h4>${classes}
       <h4>Special areas</h4>${special}
+      <h4>Waypoints</h4>${wpLegend()}
       <p class="air-note">Click the map to list every airspace at that point, lowest first. Heights are AGL, AMSL or flight level as published.</p>
       <p class="air-note" id="air-status"></p>
       <p class="air-note">Countries: add more in Settings (cog, top right). Data: openAIP (CC BY-NC 4.0). Planning aid only, not for navigation.</p>
@@ -551,20 +682,26 @@ function initAirspace(el) {
   bigMap.getPane("airspace").style.zIndex = 350;      // above the tiles, below the airport markers
   airLayer = L.layerGroup().addTo(bigMap);
   airBadges = L.layerGroup().addTo(bigMap);
+  wpLayer = L.layerGroup().addTo(bigMap);
 
   const Ctl = L.Control.extend({
     options: { position: "topleft" },
     onAdd() {
-      const btn = L.DomUtil.create("a", "leaflet-control air-btn");
+      const wrap = L.DomUtil.create("div", "air-ctl");
+      const btn = L.DomUtil.create("a", "air-btn", wrap);
       btn.href = "#";
       btn.title = "Controlled airspace";
       btn.setAttribute("role", "button");
       btn.setAttribute("aria-pressed", "false");
       btn.innerHTML = AIR_TOWER;
-      L.DomEvent.disableClickPropagation(btn);
-      L.DomEvent.on(btn, "click", (e) => { L.DomEvent.preventDefault(e); setAirspace(!airOn); });
       airBtn = btn;
-      return btn;
+      airMenu = L.DomUtil.create("div", "air-menu", wrap);
+      airMenu.innerHTML = airMenuHtml();
+      L.DomEvent.disableClickPropagation(wrap);
+      L.DomEvent.disableScrollPropagation(wrap);
+      L.DomEvent.on(btn, "click", (e) => { L.DomEvent.preventDefault(e); setAirspace(!airOn); });
+      airMenu.addEventListener("change", onAirMenuChange);
+      return wrap;
     },
   });
   new Ctl().addTo(bigMap);                              // added after zoom + fullscreen, so it sits below them
@@ -578,7 +715,7 @@ function initAirspace(el) {
   bigMap.on("moveend", () => {
     if (!airOn) return;
     clearTimeout(airTimer);
-    airTimer = setTimeout(loadAirspace, 300);
+    airTimer = setTimeout(() => { loadAirspace(); loadWaypoints(); }, 300);
   });
   bigMap.on("resize", () => { if (airOn) updateAirMinZoom(); });
   bigMap.on("click", onAirClick);
@@ -597,6 +734,7 @@ function setAirspace(on) {
   airBtn.classList.toggle("on", on);
   airBtn.setAttribute("aria-pressed", String(on));
   airPanel.classList.toggle("open", on);
+  airMenu.classList.toggle("open", on);
   if (on) {
     bigMap.attributionControl.addAttribution(AIR_ATTR);
     const a = current && current.airport;
@@ -605,12 +743,15 @@ function setAirspace(on) {
     }
     updateAirMinZoom();
     loadAirspace();
+    loadWaypoints();
   } else {
     bigMap.attributionControl.removeAttribution(AIR_ATTR);
     bigMap.setMinZoom(3);
     airLayer.clearLayers();
     airBadges.clearLayers();
     airData = [];
+    wpData = [];
+    wpLayer.clearLayers();
     bigMap.closePopup();
   }
 }
@@ -650,7 +791,7 @@ function drawAirspace() {
   airLayer.clearLayers();
   airBadges.clearLayers();
   const items = airData.map((a) => ({ a, st: airStyle(a), sp: airKind(a) })).filter((x) => x.st);
-  const rank = (x) => (x.sp ? 6 : { E: 0, F: 1, A: 2, B: 3, C: 4, D: 5 }[x.a.class]);
+  const rank = (x) => (x.sp ? 6 : { G: -1, E: 0, F: 1, A: 2, B: 3, C: 4, D: 5 }[x.a.class]);
   items.sort((p, q) => rank(p) - rank(q) || q.a.upper_ft - p.a.upper_ft);   // low floors end up on top
   items.forEach(({ a, st }) => {
     L.geoJSON({ type: "Feature", geometry: a.geometry }, { style: () => st, interactive: false, pane: "airspace" }).addTo(airLayer);
@@ -703,7 +844,7 @@ function onAirClick(e) {
   hits.sort((p, q) => p.lower_ft - q.lower_ft || p.upper_ft - q.upper_ft);
   const rows = hits.slice(0, 14).map((a) => {
     const sp = airKind(a);
-    const color = sp ? sp.color : AIR_CLASS[a.class].color;
+    const color = sp ? sp.color : (AIR_CLASS[a.class] || AIR_G).color;
     const chip = sp ? (sp.badge || sp.chip) : a.class;
     const f = a.freq && a.freq[0] ? `<br><span class="asp-sub">${esc(a.freq[0].name || "")} ${esc(a.freq[0].value || "")}</span>` : "";
     const flags = `${a.notam ? " · by NOTAM" : ""}${a.on_request ? " · on request" : ""}`;
