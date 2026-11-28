@@ -222,3 +222,17 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .wp { position: relative; width: 14px; height: 14px; }
 .wp svg { display: block; }
 .wp-l { position: absolute; left: 17px; top: 50%; transform: translateY(-50%); white-space: nowrap; pointer-events: none; font: 600 11px system-ui, sans-serif; color: #1b2733; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+
+/* ---------- Toolbar search (left of the settings cog) ---------- */
+.hdr-right { margin-left: auto; display: flex; align-items: center; gap: 0.6rem; }
+.cog { margin-left: 0; }
+#airport-form { position: relative; display: block; width: auto; margin: 0; }
+#airport-code { flex: none; width: 220px; padding: 0.5rem 0.75rem 0.5rem 2.1rem; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; text-transform: uppercase; font: inherit; font-size: 0.92rem; }
+#airport-code::placeholder { text-transform: none; color: var(--muted); }
+#airport-code:focus { outline: none; border-color: var(--accent); }
+.hs-ico { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
+@media (max-width: 700px) {
+  .hdr-right { width: 100%; }
+  #airport-form { flex: 1; }
+  #airport-code { width: 100%; }
+}

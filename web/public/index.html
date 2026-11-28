@@ -45,9 +45,15 @@
       </div>
     </nav>
 
-    <button id="settings-btn" class="cog" type="button" title="Settings" aria-label="Settings">
+    <div class="hdr-right">
+      <form id="airport-form" role="search" autocomplete="off">
+        <svg class="hs-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        <input id="airport-code" type="text" placeholder="Search airport (ICAO / IATA)" maxlength="8" spellcheck="false" autocapitalize="characters" enterkeyhint="search" aria-label="Search airport">
+      </form>
+      <button id="settings-btn" class="cog" type="button" title="Settings" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
     </button>
+    </div>
   </header>
 
   <main>
@@ -58,10 +64,6 @@
     <section id="tab-airport" class="tab">
       <div class="card ap-head">
         <div class="ap-title" id="ap-title"><span class="airport-name muted">Airport</span></div>
-        <form id="airport-form">
-          <input id="airport-code" type="text" placeholder="ICAO or IATA, e.g. EDDM" maxlength="8" autocomplete="off">
-          <button type="submit">Look up</button>
-        </form>
       </div>
       <div id="airport-result"></div>
     </section>

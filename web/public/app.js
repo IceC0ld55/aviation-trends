@@ -26,6 +26,7 @@ const AIRPORT_TABS = new Set(["airport", "metar", "taf", "notams"]);   // tabs t
 const FIXED_PATHS = { map: "/map", saved: "/saved", radar: "/radar", history: "/radar/history", settings: "/settings" };
 const TAB_TITLES = { map: "Map", airport: "Airport", metar: "METAR", taf: "TAF", notams: "NOTAMs", radar: "Radar", history: "Radar history", saved: "Saved airports", settings: "Settings" };
 let activeTab = "airport";
+const DEFAULT_AIRPORT = "EDDM";   // opened when an airport page has nothing loaded yet
 let loadSeq = 0;         // lets a newer airport lookup win over an older one still in flight
 
 const currentIcao = () => (current ? current.airport.icao_code || current.airport.ident : null);
@@ -107,6 +108,13 @@ function showTab(name) {
 function navTo(tab) {
   showTab(tab);
   setUrl(pathFor(tab), false);
+  ensureAirport();
+}
+
+// An airport page (Airport, METAR, TAF, NOTAMs) with nothing loaded yet starts with the default airport
+async function ensureAirport() {
+  if (current || !AIRPORT_TABS.has(activeTab)) return;
+  if ((await loadAirport(DEFAULT_AIRPORT)) && AIRPORT_TABS.has(activeTab)) setUrl(pathFor(activeTab), true);
 }
 
 document.querySelectorAll("#tabs button").forEach((btn) =>
@@ -149,7 +157,7 @@ function saveSettings() {
 // Widest map view (km) while the airspace layer is on: Settings, then config.js, then 50
 function airspaceKm() {
   const v = Number(settings.airspaceKm);
-  return v >= 5 && v <= 500 ? v : Number(CFG.airspaceKm) || 50;
+  return v >= 5 && v <= 1500 ? v : Number(CFG.airspaceKm) || 50;
 }
 
 function applyAppearance() {
@@ -891,6 +899,7 @@ async function openAirport(code, tab = "airport") {
   showTab(tab);
   const ok = await loadAirport(code);
   if (ok) setUrl(pathFor(activeTab), false);
+  return ok;
 }
 
 async function loadTaxiways(ident) {
@@ -1558,10 +1567,16 @@ $("#airport-result").addEventListener("submit", (e) => {
   }
 });
 
-$("#airport-form").addEventListener("submit", (e) => {
+$("#airport-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const code = $("#airport-code").value.trim();
-  if (code) openAirport(code, "airport");
+  const input = $("#airport-code");
+  const code = input.value.trim();
+  if (!code) return;
+  const tab = AIRPORT_TABS.has(activeTab) ? activeTab : "airport";
+  if (await openAirport(code, tab)) {      // found: clear the box; not found: keep the text so it can be corrected
+    input.value = "";
+    input.blur();
+  }
 });
 
 let resizeTimer;
@@ -1574,7 +1589,6 @@ window.addEventListener("resize", () => {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-open-airport]");
   if (!b) return;
-  $("#airport-code").value = b.dataset.openAirport;
   openAirport(b.dataset.openAirport, "airport");
 });
 
@@ -1616,7 +1630,7 @@ async function applyRoute() {
   const r = parsePath(location.pathname);
   showTab(r.tab);
   if (!AIRPORT_TABS.has(r.tab)) return;
-  const code = r.code || (current ? currentIcao() : "EDDM");
+  const code = r.code || (current ? currentIcao() : DEFAULT_AIRPORT);
   if (!hasCode(code)) {
     if (!(await loadAirport(code))) return;          // unknown airport: leave the URL as typed
   }
