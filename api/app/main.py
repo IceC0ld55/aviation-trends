@@ -192,3 +192,7 @@ from .airspace import router as airspace_router  # noqa: E402
  
 for _router in (taxiway_router, map_router, airspace_router):
     app.include_router(_router)         # same effect as three separate calls
+
+from .metar import router as metar_router  # noqa: E402
+
+app.include_router(metar_router)

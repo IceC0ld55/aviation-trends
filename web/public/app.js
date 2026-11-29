@@ -102,6 +102,7 @@ function showTab(name) {
   if (name === "airport" && lmap) setTimeout(() => lmap.invalidateSize(), 0);
   if (name === "map") initBigMap();
   if (name === "settings") renderSettings();
+  if (name === "metar" && typeof metarShown === "function") metarShown();
   updateChrome();
 }
 
@@ -879,6 +880,7 @@ async function loadAirport(code) {
     $("#ap-title").innerHTML = "<span class='airport-name muted'>No airport</span>";
     out.innerHTML = `<p class="error">${esc(msg)}</p>`;
     updateChrome();
+    if (typeof metarAirportChanged === "function") metarAirportChanged();
     return false;
   };
   try {
@@ -888,6 +890,7 @@ async function loadAirport(code) {
     if (!res.ok) return fail(body.detail || res.statusText);
     renderAirport(body);
     updateChrome();
+    if (typeof metarAirportChanged === "function") metarAirportChanged();
     return true;
   } catch (e) {
     return my === loadSeq ? fail(`Request failed: ${e.message}`) : false;
@@ -1213,7 +1216,7 @@ function updateWindReadout() {
   const el = $("#wind-readout");
   if (!el) return;
   if (!wind) {
-    el.innerHTML = "<span class='muted'>No wind data yet. Live wind arrives with the METAR in phase 3. Use the test boxes to preview.</span>";
+    el.innerHTML = "<span class='muted'>No METAR wind for this airport. Use the test boxes to preview.</span>";
   } else if (wind.speed < 1) {
     el.textContent = "Wind: calm";
   } else {
