@@ -103,6 +103,7 @@ function showTab(name) {
   if (name === "map") initBigMap();
   if (name === "settings") renderSettings();
   if (name === "metar" && typeof metarShown === "function") metarShown();
+  if (name === "taf" && typeof tafShown === "function") tafShown();
   updateChrome();
 }
 
@@ -881,6 +882,7 @@ async function loadAirport(code) {
     out.innerHTML = `<p class="error">${esc(msg)}</p>`;
     updateChrome();
     if (typeof metarAirportChanged === "function") metarAirportChanged();
+    if (typeof tafAirportChanged === "function") tafAirportChanged();
     return false;
   };
   try {
@@ -891,6 +893,7 @@ async function loadAirport(code) {
     renderAirport(body);
     updateChrome();
     if (typeof metarAirportChanged === "function") metarAirportChanged();
+    if (typeof tafAirportChanged === "function") tafAirportChanged();
     return true;
   } catch (e) {
     return my === loadSeq ? fail(`Request failed: ${e.message}`) : false;
