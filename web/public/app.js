@@ -104,6 +104,7 @@ function showTab(name) {
   if (name === "settings") renderSettings();
   if (name === "metar" && typeof metarShown === "function") metarShown();
   if (name === "taf" && typeof tafShown === "function") tafShown();
+  if (name === "notams" && typeof notamShown === "function") notamShown();
   updateChrome();
 }
 
@@ -883,6 +884,7 @@ async function loadAirport(code) {
     updateChrome();
     if (typeof metarAirportChanged === "function") metarAirportChanged();
     if (typeof tafAirportChanged === "function") tafAirportChanged();
+    if (typeof notamAirportChanged === "function") notamAirportChanged();
     return false;
   };
   try {
@@ -894,6 +896,7 @@ async function loadAirport(code) {
     updateChrome();
     if (typeof metarAirportChanged === "function") metarAirportChanged();
     if (typeof tafAirportChanged === "function") tafAirportChanged();
+    if (typeof notamAirportChanged === "function") notamAirportChanged();
     return true;
   } catch (e) {
     return my === loadSeq ? fail(`Request failed: ${e.message}`) : false;

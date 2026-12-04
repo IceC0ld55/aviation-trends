@@ -386,3 +386,65 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .tf-x { background: none; border: none; color: var(--muted); font-size: 1.6rem; line-height: 1; cursor: pointer; }
 .tf-x:hover { color: var(--text); }
 .tf-modal-sum { margin: 0.6rem 0 0.3rem; font-size: 0.9rem; color: var(--muted); }
+
+/* ---------- TAF tab: nearby-airport drop-down ---------- */
+.tf-ctl { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.tf-station { max-width: min(380px, 100%); background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem 0.6rem; font: inherit; font-size: 0.88rem; }
+.tf-station:focus { outline: none; border-color: var(--accent); }
+.tf-notice { margin: 0; padding: 0.55rem 0.85rem; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); font-size: 0.9rem; }
+
+/* ---------- NOTAM / SIGMET / AIRMET tab ---------- */
+#notam-root { display: flex; flex-direction: column; gap: 1rem; }
+.nf-views .tf-seg button b { margin-left: 0.4rem; font-weight: 700; opacity: 0.85; }
+.nf-filters { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; flex-wrap: wrap; }
+.nf-chips { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.nf-chip { background: var(--bg); color: var(--text); border: 1px solid var(--c, var(--accent)); border-radius: 999px; padding: 0.25rem 0.7rem; cursor: pointer; font: inherit; font-size: 0.85rem; }
+.nf-chip b { margin-left: 0.3rem; }
+.nf-chip.active { background: var(--c, var(--accent)); color: #fff; }
+.nf-list { display: flex; flex-direction: column; gap: 0.8rem; }
+.nf-card { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--sev, var(--line)); border-radius: 10px; padding: 0.8rem 1rem; }
+.nf-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.nf-sev, .nf-haz { color: #fff; font-size: 0.75rem; font-weight: 700; padding: 0.15rem 0.6rem; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.04em; }
+.nf-haz { min-width: 2.6rem; text-align: center; border-radius: 6px; }
+.nf-title { font-size: 1.05rem; }
+.nf-id { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; }
+.nf-type { border: 1px dashed var(--muted); color: var(--muted); border-radius: 6px; font-size: 0.72rem; padding: 0.05rem 0.4rem; }
+.nf-st { margin-left: auto; font-size: 0.82rem; font-weight: 600; }
+.nf-st.active { color: #4cd07d; }
+.nf-st.upcoming { color: var(--accent); }
+.nf-st.expired { color: var(--muted); }
+.nf-text { margin: 0.6rem 0; white-space: pre-wrap; line-height: 1.5; font-size: 0.95rem; }
+abbr[title] { text-decoration: underline dotted; cursor: help; }
+.nf-track { position: relative; height: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; margin: 0.6rem 0 0.2rem; }
+.nf-bar { position: absolute; top: -1px; bottom: -1px; border-radius: 999px; background: var(--muted); opacity: 0.75; }
+.nf-bar.active { background: var(--sev); opacity: 1; }
+.nf-bar.upcoming { background: var(--accent); opacity: 0.85; }
+.nf-bar.expired { opacity: 0.4; }
+.nf-bar.perm { border-top-right-radius: 0; border-bottom-right-radius: 0; background-image: linear-gradient(90deg, var(--sev), transparent); }
+.nf-now { position: absolute; top: -5px; bottom: -5px; width: 2px; background: #fff; }
+.nf-tl-l { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.75rem; }
+.nf-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.4rem 1rem; margin: 0.7rem 0 0.3rem; }
+.nf-meta div { min-width: 0; }
+.nf-meta dt { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.nf-meta dd { margin: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.nf-foot { display: flex; gap: 1.2rem; flex-wrap: wrap; color: var(--muted); font-size: 0.82rem; margin-top: 0.5rem; }
+.nf-raw summary { cursor: pointer; color: var(--muted); font-size: 0.82rem; margin-top: 0.5rem; }
+.nf-raw pre { margin: 0.4rem 0 0; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem; }
+.nf-none p { margin: 0.3rem 0; }
+.nf-keyform { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.6rem; }
+.nf-keyform input { flex: 1; min-width: 220px; max-width: 420px; padding: 0.5rem 0.75rem; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.nf-mapwrap { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
+.nf-mapcard { flex: 0 1 420px; }
+.nf-side { flex: 1 1 260px; min-width: 0; }
+.nf-sum { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.nf-toggle { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.4rem; font-size: 0.9rem; cursor: pointer; }
+.nf-map { display: block; width: 100%; max-width: 380px; height: auto; margin: 0.6rem auto 0; }
+.nf-map-bg { fill: #0e151c; }
+.nf-ring { fill: none; stroke: var(--line); }
+.nf-ringl { fill: var(--muted); font-size: 9px; }
+.nf-axis { stroke: var(--line); stroke-dasharray: 3 4; }
+.nf-n { fill: var(--muted); font-size: 10px; font-weight: 700; }
+.nf-apt { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+.nf-aptl { fill: var(--text); font-size: 11px; font-weight: 700; }
+.nf-band { position: relative; height: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; margin: 0.6rem 0 0.2rem; }
+.nf-band div { position: absolute; top: -1px; bottom: -1px; background: var(--sev); border-radius: 999px; }

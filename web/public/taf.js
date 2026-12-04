@@ -1,10 +1,18 @@
-// TAF tab: hourly forecast table that scrolls sideways, cloud-chart pop-up, original TAF, sources.
+// TAF tab: hourly forecast table that scrolls sideways, cloud-chart pop-up, nearby-TAF drop-down, original TAF, sources.
 // Loaded after metar.js and before app.js. It uses helpers from metar.js (mt*, MT_*) and app.js ($, esc, current, ...)
 // only when its functions run, which is always after all the files have loaded.
 
 const TAF_TTL_MS = 300000;
+const NEAR_TTL_MS = 1800000;
 const tafCache = {};
-let tafState = { icao: null, status: "idle", error: null, data: null, fetchedAt: 0, utc: false, showPast: false, renderedHour: 0 };
+const nearCache = {};
+// origin  = the airport the page is about (from the toolbar search)
+// station = the airport whose TAF is on screen: the origin, or a nearby airport
+let tafState = {
+  origin: null, station: null, status: "idle", error: null, data: null, fetchedAt: 0,
+  nearby: [], nearError: null, originHasTaf: false, picked: false, seq: 0,
+  utc: false, showPast: false, renderedHour: 0,
+};
 
 const TF_HINT = {
   TEMPO: "TEMPO: temporary fluctuations, each lasting under an hour and covering less than half of the period.",
@@ -86,16 +94,23 @@ function tfWindCell(w) {
   return `<svg class="tf-arrow" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="M12 2L19 13H14V22H10V13H5Z"/></svg><div>${mtDeg(w.dir)}</div>`;
 }
 
-// ---------- sun ----------
+// ---------- sun (at the airport whose TAF is shown) ----------
 const tfSunCache = {};
-function tfSunDay(ms) {
+function tfSunPlace() {
+  const s = tafState.data && tafState.data.station;
+  if (s && s.lat != null && s.lon != null) return { lat: s.lat, lon: s.lon, key: s.icao };
   const a = current && current.airport;
-  if (!a || a.latitude_deg == null || a.longitude_deg == null) return null;
+  if (a && a.latitude_deg != null && a.longitude_deg != null) return { lat: a.latitude_deg, lon: a.longitude_deg, key: a.ident };
+  return null;
+}
+function tfSunDay(ms) {
+  const p = tfSunPlace();
+  if (!p) return null;
   const tz = mtTz();
   const off = tz ? tz.offset_minutes : 0;
   const dayStart = Math.floor((ms + off * 60000) / 86400000) * 86400000 - off * 60000;
-  const key = `${a.ident}|${dayStart}`;
-  if (!tfSunCache[key]) tfSunCache[key] = MT_SUN.times(dayStart + 12 * 3600000, a.latitude_deg, a.longitude_deg, -0.833);
+  const key = `${p.key}|${dayStart}`;
+  if (!tfSunCache[key]) tfSunCache[key] = MT_SUN.times(dayStart + 12 * 3600000, p.lat, p.lon, -0.833);
   return tfSunCache[key];
 }
 function tfNight(b) {
@@ -202,8 +217,35 @@ function tfOpenCeil(idx) {
   tfItems = [{ title: "Prevailing", state: b.state }].concat(
     b.overlays.filter((o) => o.given.clouds).map((o) => ({ title: `${tfShort(o)} ${tfHour(o.from)}–${tfHour(o.to)}`, state: o.state })));
   tfSel = 0;
-  tfModalHead = `${tfDay(b.start)} ${tfHour(b.start)} · cloud forecast`;
+  tfModalHead = `${tafState.station || ""} · ${tfDay(b.start)} ${tfHour(b.start)} · cloud forecast`;
   tfRenderModal();
+}
+
+// ---------- nearby TAFs: drop-down and notice ----------
+function tfDist(s) {
+  const km = s.distance_km;
+  return `${km < 10 ? km.toFixed(1) : Math.round(km)} km · ${Math.round(km / 1.852)} NM · ${s.direction}`;
+}
+function tfStationLabel(s) {
+  const name = s.name ? ` ${s.name}` : "";
+  if (s.origin) return `${s.icao}${name} — this airport`;
+  if (s.distance_km == null) return `${s.icao}${name}`;
+  return `${s.icao}${name} — ${tfDist(s)}`;
+}
+function tfStationSelect(st) {
+  const list = st.nearby.slice();
+  if (st.station && !list.some((s) => s.icao === st.station)) list.unshift({ icao: st.station, name: "", distance_km: null });
+  if (list.length < 2 && (!list.length || list[0].icao === st.origin)) return "";    // nothing else to choose from
+  const opts = list.map((s) => `<option value="${esc(s.icao)}"${s.icao === st.station ? " selected" : ""}>${esc(tfStationLabel(s))}</option>`).join("");
+  return `<select id="tf-station" class="tf-station" aria-label="Airport whose TAF is shown" title="TAF shown for this airport. Pick another nearby airport to compare.">${opts}</select>`;
+}
+function tfNotice(st) {
+  if (!st.station || !st.origin || st.station === st.origin || !current) return "";
+  const s = st.nearby.find((x) => x.icao === st.station);
+  const me = current.airport.icao_code || current.airport.ident;
+  const own = st.originHasTaf ? "" : `${esc(me)} has no TAF of its own. `;
+  const where = s && s.distance_km != null ? `, ${esc(tfDist(s))} from ${esc(me)}` : "";
+  return `<p class="tf-notice">${own}Showing the TAF for <b>${esc(st.station)}</b>${s && s.name ? ` (${esc(s.name)})` : ""}${where}. Use the list to look at other nearby airports.</p>`;
 }
 
 // ---------- page ----------
@@ -232,18 +274,22 @@ function tfBody(st) {
     <div class="tf-valid">
       <div>Valid from <b>${esc(tfDate(t.valid_from))}</b> to <b>${esc(tfDate(t.valid_to))}</b>
         <span class="muted">· ${esc(tfZoneLabel())}${t.amended ? " · AMENDED" : ""}${t.corrected ? " · CORRECTED" : ""}</span></div>
-      <button type="button" class="tf-pastbtn" data-tf-past="1">${st.showPast ? "Hide past" : "Show past"}</button>
+      <div class="tf-ctl">
+        <button type="button" class="tf-pastbtn" data-tf-past="1">${st.showPast ? "Hide past" : "Show past"}</button>
+        ${tfStationSelect(st)}
+      </div>
     </div>
+    ${tfNotice(st)}
     ${expired ? `<p class="error note">This TAF has expired. Showing it anyway.</p>` : ""}
     ${tfTable(bins, now)}
     <p class="muted note">Scroll sideways for later hours. Dashed labels mark TEMPO, PROB and BECMG groups (hover for what they mean), with their conditions on an extra line. Click a ceiling to see its clouds.</p>
     <div class="tf-two">
-      <div class="card"><h2>Original</h2><pre class="tf-raw">${esc(t.raw_formatted)}</pre></div>
+      <div class="card"><h2>Original · ${esc(st.station)}</h2><pre class="tf-raw">${esc(t.raw_formatted)}</pre></div>
       <div class="card tf-more">
         <h2>More weather</h2>
-        <button type="button" class="tf-btn" data-tf-go="notams">NOTAMs <small>soon</small></button>
-        <button type="button" class="tf-btn" disabled>SIGMET <small>soon</small></button>
-        <button type="button" class="tf-btn" disabled>AIRMET <small>soon</small></button>
+        <button type="button" class="tf-btn" data-tf-go="notams" data-tf-view="notams">NOTAMs <small>open</small></button>
+        <button type="button" class="tf-btn" data-tf-go="notams" data-tf-view="sigmet">SIGMET <small>open</small></button>
+        <button type="button" class="tf-btn" data-tf-go="notams" data-tf-view="airmet">AIRMET <small>open</small></button>
       </div>
     </div>`;
 }
@@ -257,12 +303,12 @@ function tfSources() {
     <div class="card sources">
       <h2>Sources</h2>
       <ul>
-        <li><a href="https://aviationweather.gov/data/api/" target="_blank" rel="noopener">NOAA Aviation Weather Center, Data API</a> <span class="muted">— the TAF text${esc(when)}. It is decoded here from the raw text.</span></li>
-        <li><a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> <span class="muted">— airport details and coordinates.</span></li>
-        <li><a href="https://github.com/mourner/suncalc" target="_blank" rel="noopener">SunCalc algorithm</a> <span class="muted">— sunrise and sunset, calculated in your browser from the airport's coordinates.</span></li>
+        <li><a href="https://aviationweather.gov/data/api/" target="_blank" rel="noopener">NOAA Aviation Weather Center, Data API</a> <span class="muted">— the TAF text${esc(when)}, decoded here from the raw text. Their file of all current TAFs tells us which airports have one.</span></li>
+        <li><a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> <span class="muted">— airport details and coordinates. Distances in the drop-down are straight-line distances from the airport you looked up.</span></li>
+        <li><a href="https://github.com/mourner/suncalc" target="_blank" rel="noopener">SunCalc algorithm</a> <span class="muted">— sunrise and sunset, calculated in your browser for the airport whose TAF is shown.</span></li>
         <li><span class="muted">Calculated here: flight category (FAA VFR/MVFR/IFR/LIFR limits). Each hour shows the forecast in force at the middle of that hour. A BECMG becomes the main forecast once its period has ended, and shows as an overlay while it is happening. Temperature, wind shear and icing groups in the TAF are not shown.</span></li>
       </ul>
-      <p class="disclaimer">Learning and planning aid only. Always read the official TAF, METAR and NOTAMs before flying.</p>
+      <p class="disclaimer">Learning and planning aid only. A TAF for a nearby airport is not the forecast for your airfield: distance, coast and terrain all matter. Always read the official TAF, METAR and NOTAMs before flying.</p>
     </div>`;
 }
 
@@ -277,15 +323,20 @@ function renderTaf() {
   const st = tafState;
   const prev = root.querySelector(".tf-scroll");
   const keep = prev ? prev.scrollLeft : 0;
+  const who = st.station || st.origin;
   let body;
   if (st.status === "ok") body = tfBody(st);
-  else if (st.status === "error") body = `<div class="card"><p class="error">${esc(st.error)}</p><button type="button" class="link-btn" data-tf-retry="1">Try again</button></div>`;
-  else if (st.status === "none") {
+  else if (st.status === "error") {
+    body = `<div class="card"><p class="error">${esc(st.error)}</p><button type="button" class="link-btn" data-tf-retry="1">Try again</button></div>`;
+  } else if (st.status === "none") {
     const d = st.data || {};
-    body = d.available
-      ? `<div class="card"><p>A TAF exists for <b>${esc(st.icao)}</b> but it could not be decoded.</p><pre class="tf-raw">${esc(d.raw || "")}</pre></div>`
-      : `<div class="card"><p>No TAF was found for <b>${esc(st.icao)}</b>.</p><p class="muted">Many airports do not issue TAFs. Try a larger airport nearby.</p></div>`;
-  } else if (st.status === "unavailable") body = `<div class="card"><p>This airport has no four-letter ICAO code, so there is no TAF to look up.</p></div>`;
+    const msg = d.available
+      ? `A TAF exists for <b>${esc(who)}</b> but it could not be decoded.`
+      : `No TAF was found for <b>${esc(who)}</b>${st.nearby.length ? "" : ", and no airports with a TAF were found nearby"}.`;
+    body = `<div class="tf-valid"><div>${msg}</div><div class="tf-ctl">${tfStationSelect(st)}</div></div>${tfNotice(st)}
+      ${d.available ? `<pre class="tf-raw">${esc(d.raw || "")}</pre>` : ""}
+      ${st.nearError ? `<p class="muted note">Could not look up nearby TAFs: ${esc(st.nearError)}</p>` : ""}`;
+  } else if (st.status === "unavailable") body = `<div class="card"><p>No airport is selected.</p></div>`;
   else body = `<div class="card"><p class="soon">Loading TAF…</p></div>`;
   root.innerHTML = tfHeader(a, st) + body + tfSources();
   const cur = root.querySelector(".tf-scroll");
@@ -314,41 +365,104 @@ function tfNormalise(data) {
   data._ms = true;
 }
 
-function tfApply(icao, data, at) {
-  if (tafState.icao !== icao) return;
-  tfNormalise(data);
-  tafState.data = data;
-  tafState.fetchedAt = at;
-  tafState.status = data.available && data.taf ? "ok" : "none";
-  tafState.error = null;
+async function tfFetchTaf(icao, force) {
+  if (!/^[A-Z0-9]{4}$/.test(icao)) return { available: false, taf: null, raw: null };   // no ICAO code: no TAF of its own
+  const hit = tafCache[icao];
+  if (!force && hit && Date.now() - hit.at < TAF_TTL_MS) return hit.data;
+  const res = await fetch(`/api/taf/${encodeURIComponent(icao)}`);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.detail || res.statusText);
+  tafCache[icao] = { at: Date.now(), data: body };
+  return body;
+}
+
+async function tfFetchNear(origin) {
+  const hit = nearCache[origin];
+  if (hit && Date.now() - hit.at < NEAR_TTL_MS) return hit.data;
+  const res = await fetch(`/api/taf/near/${encodeURIComponent(origin)}?limit=12`);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.detail || res.statusText);
+  nearCache[origin] = { at: Date.now(), data: body };
+  return body;
+}
+
+// Load the TAF for the origin airport and the list of nearby airports with a TAF.
+// If the origin has no TAF, move on to the nearest airport that does.
+async function tfBegin(origin, force, quiet) {
+  const st = tafState;
+  const seq = ++st.seq;
+  const stale = () => tafState !== st || st.seq !== seq;
+  if (!quiet) { st.status = "loading"; tfRender(); }
+
+  const nearP = tfFetchNear(origin).catch((e) => { st.nearError = e.message; return null; });
+  let station = quiet && st.picked && st.station ? st.station : origin;   // a refresh keeps the airport you picked
+  let data = null;
+  let err = null;
+  try { data = await tfFetchTaf(station, force); } catch (e) { err = e; }
+  if (stale()) return;
+
+  const near = await nearP;
+  if (stale()) return;
+  st.nearby = near ? near.stations : [];
+  if (near) st.nearError = null;
+  st.originHasTaf = near && near.origin ? !!near.origin.has_taf : station === origin && !err && !!(data && data.available && data.taf);
+
+  if (!err && !(data.available && data.taf) && station === origin) {
+    const first = st.nearby.find((s) => !s.origin && s.icao !== origin);
+    if (first) {
+      station = first.icao;
+      try { data = await tfFetchTaf(station, force); } catch (e) { err = e; }
+      if (stale()) return;
+    }
+  }
+  st.station = station;
+  if (err) {
+    st.status = "error";
+    st.error = `Could not load the TAF: ${err.message}`;
+  } else {
+    tfNormalise(data);
+    st.data = data;
+    st.fetchedAt = Date.now();
+    st.status = data.available && data.taf ? "ok" : "none";
+    st.error = null;
+  }
   tfRender();
 }
 
-async function tfLoad(icao, force, quiet) {
-  const hit = tafCache[icao];
-  if (!force && hit && Date.now() - hit.at < TAF_TTL_MS) { tfApply(icao, hit.data, hit.at); return; }
-  if (!quiet) { tafState.status = "loading"; tfRender(); }
+// The user picked another airport in the drop-down
+async function tfPick(icao) {
+  const st = tafState;
+  const seq = ++st.seq;
+  const stale = () => tafState !== st || st.seq !== seq;
+  st.picked = true;
+  st.station = icao;
+  st.status = "loading";
+  tfRender();
   try {
-    const res = await fetch(`/api/taf/${encodeURIComponent(icao)}`);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || res.statusText);
-    tafCache[icao] = { at: Date.now(), data: body };
-    tfApply(icao, body, Date.now());
+    const data = await tfFetchTaf(icao, false);
+    if (stale()) return;
+    tfNormalise(data);
+    st.data = data;
+    st.fetchedAt = Date.now();
+    st.status = data.available && data.taf ? "ok" : "none";
+    st.error = null;
   } catch (e) {
-    if (tafState.icao !== icao) return;
-    if (quiet && tafState.status === "ok") return;
-    tafState.status = "error";
-    tafState.error = `Could not load the TAF: ${e.message}`;
-    tfRender();
+    if (stale()) return;
+    st.status = "error";
+    st.error = `Could not load the TAF: ${e.message}`;
   }
+  tfRender();
 }
 
 // app.js calls this whenever a new airport has been loaded. The TAF is only fetched while the TAF tab is open.
 function tafAirportChanged() {
-  const code = typeof currentIcao === "function" ? currentIcao() : null;
-  const icao = code && /^[A-Z]{4}$/.test(code.toUpperCase()) ? code.toUpperCase() : null;
-  tafState = { icao, status: icao ? "idle" : "unavailable", error: null, data: null, fetchedAt: 0, utc: tafState.utc, showPast: tafState.showPast, renderedHour: 0 };
-  if (icao && typeof activeTab !== "undefined" && activeTab === "taf") tfLoad(icao, false, false);
+  const origin = typeof currentIcao === "function" ? currentIcao() : null;
+  tafState = {
+    origin, station: null, status: origin ? "idle" : "unavailable", error: null, data: null, fetchedAt: 0,
+    nearby: [], nearError: null, originHasTaf: false, picked: false, seq: tafState.seq + 1,
+    utc: tafState.utc, showPast: tafState.showPast, renderedHour: 0,
+  };
+  if (origin && typeof activeTab !== "undefined" && activeTab === "taf") tfBegin(origin, false, false);
   else tfRender();
 }
 
@@ -356,13 +470,13 @@ function tafAirportChanged() {
 function tafShown() {
   if (current && tafState.status === "idle") tafAirportChanged();
   renderTaf();
-  if (tafState.icao && tafState.status === "ok" && Date.now() - tafState.fetchedAt > 10 * 60000) tfLoad(tafState.icao, true, true);
+  if (tafState.origin && tafState.status === "ok" && Date.now() - tafState.fetchedAt > 10 * 60000) tfBegin(tafState.origin, true, true);
 }
 
 function tafTick() {
   if (typeof activeTab === "undefined" || activeTab !== "taf" || tafState.status !== "ok") return;
   if (Math.floor(Date.now() / 3600000) !== tafState.renderedHour) renderTaf();     // a new hour: "now" moves along
-  if (Date.now() - tafState.fetchedAt > 10 * 60000) tfLoad(tafState.icao, true, true);
+  if (Date.now() - tafState.fetchedAt > 10 * 60000) tfBegin(tafState.origin, true, true);
 }
 setInterval(tafTick, 60000);
 
@@ -375,9 +489,15 @@ document.addEventListener("click", (e) => {
   const zone = e.target.closest("[data-tf-zone]");
   if (zone) { tafState.utc = zone.dataset.tfZone === "utc"; renderTaf(); return; }
   if (e.target.closest("[data-tf-past]")) { tafState.showPast = !tafState.showPast; renderTaf(); return; }
-  if (e.target.closest("[data-tf-retry]") && tafState.icao) { tfLoad(tafState.icao, true, false); return; }
+  if (e.target.closest("[data-tf-retry]") && tafState.origin) { tfBegin(tafState.origin, true, false); return; }
   const go = e.target.closest("[data-tf-go]");
-  if (go && typeof navTo === "function") navTo(go.dataset.tfGo);
+  if (go) {
+    if (go.dataset.tfView && typeof notamSetView === "function") notamSetView(go.dataset.tfView);
+    if (typeof navTo === "function") navTo(go.dataset.tfGo);
+  }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "tf-station") tfPick(e.target.value);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") tfCloseModal();

@@ -201,3 +201,15 @@ app.include_router(metar_router)
 from .taf import router as taf_router  # noqa: E402
 
 app.include_router(taf_router)
+
+
+from .tafnear import router as taf_near_router  # noqa: E402
+
+app.include_router(taf_near_router)
+
+
+from .notam import router as notam_router  # noqa: E402
+from .weatheralerts import router as alerts_router  # noqa: E402
+
+app.include_router(notam_router)
+app.include_router(alerts_router)
