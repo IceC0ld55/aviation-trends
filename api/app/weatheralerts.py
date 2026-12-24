@@ -1,10 +1,7 @@
-"""SIGMET and AIRMET from the NOAA Aviation Weather Center Data API, matched to an airport's position.
-
-SIGMETs: worldwide (international plus US domestic). AIRMETs: the United States only (G-AIRMETs for the
-contiguous US, plus any domestic AIRMETs the service still carries, e.g. Alaska).
-"""
+"""SIGMETs worldwide (international plus US domestic) from the NOAA Aviation Weather Center Data API, for the Map tab."""
 import json
 import math
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -12,7 +9,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
-from .notam import to_epoch
+from .taf import parse_time
 
 router = APIRouter()
 
@@ -22,6 +19,17 @@ TTL = 300
 LIMIT = 150
 DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 _cache = {}
+
+
+def to_epoch(v):
+    if isinstance(v, (int, float)):
+        return int(v)
+    if isinstance(v, str):
+        s = v.strip()
+        if re.fullmatch(r"\d{9,11}", s):
+            return int(s)
+        return parse_time(s)
+    return None
 
 
 def awc_json(path, params):
@@ -149,27 +157,15 @@ def norm_isigmet(r):
     }
 
 
-def norm_airsigmet(r, kind):
+def norm_airsigmet(r):
     return {
-        "kind": kind, "source": "airsigmet", "hazard": norm_hazard(r.get("hazard")), "hazard_raw": r.get("hazard"),
+        "kind": "sigmet", "source": "airsigmet", "hazard": norm_hazard(r.get("hazard")), "hazard_raw": r.get("hazard"),
         "id": f"{r.get('icaoId') or ''} {r.get('alphaChar') or ''}".strip(),
         "fir": None, "fir_name": None, "issuer": r.get("icaoId"), "series": r.get("alphaChar"),
         "qualifier": r.get("severity"), "from": to_epoch(r.get("validTimeFrom")), "to": to_epoch(r.get("validTimeTo")),
         "base_ft": r.get("altitudeLow1"), "top_ft": r.get("altitudeHi1"),
         "dir": r.get("movementDir"), "spd": r.get("movementSpd"),
         "raw": r.get("rawAirSigmet"), "coords": norm_coords(r.get("coords")),
-    }
-
-
-def norm_gairmet(r):
-    return {
-        "kind": "airmet", "source": "gairmet", "hazard": norm_hazard(r.get("hazard")), "hazard_raw": r.get("hazard"),
-        "id": f"{r.get('product') or 'G-AIRMET'} {r.get('tag') or ''}".strip(), "product": r.get("product"),
-        "fir": None, "fir_name": None, "issuer": None, "series": r.get("tag"),
-        "qualifier": r.get("severity"), "due_to": r.get("dueTo"),
-        "issued": to_epoch(r.get("issueTime")), "from": to_epoch(r.get("validTime")), "to": to_epoch(r.get("expireTime")),
-        "base_ft": r.get("base"), "top_ft": r.get("top"), "dir": None, "spd": None,
-        "raw": None, "coords": norm_coords(r.get("coords") or r.get("geom")),
     }
 
 
@@ -208,18 +204,7 @@ def stamp():
 def get_sigmet(lat: float, lon: float):
     sources = [
         ("isigmet", "isigmet", {"format": "json"}, norm_isigmet),
-        ("airsigmet", "airsigmet", {"format": "json", "type": "sigmet"}, lambda r: norm_airsigmet(r, "sigmet")),
+        ("airsigmet", "airsigmet", {"format": "json", "type": "sigmet"}, norm_airsigmet),
     ]
     items, errors, info = collect(sources, lat, lon)
     return {"fetched_at": stamp(), "total": len(items), "items": items[:LIMIT], "errors": errors, "sources": info}
-
-
-@router.get("/api/airmet")
-def get_airmet(lat: float, lon: float):
-    coverage = 18 <= lat <= 72 and (lon <= -64 or lon >= 170)      # the United States, Alaska and Hawaii
-    sources = [
-        ("gairmet", "gairmet", {"format": "json"}, norm_gairmet),
-        ("airsigmet", "airsigmet", {"format": "json", "type": "airmet"}, lambda r: norm_airsigmet(r, "airmet")),
-    ]
-    items, errors, info = collect(sources, lat, lon)
-    return {"fetched_at": stamp(), "coverage": coverage, "total": len(items), "items": items[:LIMIT], "errors": errors, "sources": info}

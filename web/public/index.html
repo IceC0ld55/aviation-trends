@@ -33,15 +33,15 @@
       <div class="nav-item">
         <button class="nav-main" data-tab="taf">TAF</button>
       </div>
-      <div class="nav-item">
-        <button class="nav-main" data-tab="notams">NOTAMS</button>
-      </div>
 
       <div class="nav-item has-menu">
         <button class="nav-main" data-tab="radar">Radar <span class="caret">&#9662;</span></button>
         <div class="menu">
           <button data-tab="history">History</button>
         </div>
+      </div>
+      <div class="nav-item">
+        <button class="nav-main" data-tab="aircraft">Aircraft</button>
       </div>
     </nav>
 
@@ -68,17 +68,21 @@
       </div>
       <div id="airport-result"></div>
     </section>
-    <section id="tab-saved" class="tab" hidden><p class="soon">Saved airports: coming in phase 5.</p></section>
+    <section id="tab-saved" class="tab" hidden><div class="card"><p class="soon">Saved airports are coming soon.</p></div></section>
 
     <section id="tab-metar" class="tab" hidden><div id="metar-root"></div></section>
     <section id="tab-taf" class="tab" hidden><div id="taf-root"></div></section>
-    <section id="tab-notams" class="tab" hidden><div id="notam-root"></div></section>
 
-    <section id="tab-radar" class="tab" hidden><p class="soon">Radar: coming in phase 7.</p></section>
-    <section id="tab-history" class="tab" hidden><p class="soon">Radar history: coming in phase 8.</p></section>
+    <section id="tab-radar" class="tab" hidden><div class="card"><p class="soon">Radar is coming soon.</p></div></section>
+    <section id="tab-history" class="tab" hidden><div class="card"><p class="soon">Radar history is coming soon.</p></div></section>
+    <section id="tab-aircraft" class="tab" hidden><div class="card"><p class="soon">Aircraft information is coming soon.</p></div></section>
 
     <section id="tab-settings" class="tab" hidden><div id="settings-root"></div></section>
   </main>
+
+  <dialog id="diagram-dialog" class="diagram" aria-label="Runway diagram"></dialog>
+  <dialog id="notam-dialog" class="tf-pop nf-pop" aria-label="NOTAMs"></dialog>
+  <dialog id="taf-dialog" class="tf-pop" aria-label="Forecast detail"></dialog>
 
   <script src="/vendor/leaflet.js"></script>
   <script src="/config.js"></script>
@@ -86,6 +90,9 @@
   <script src="/taf.js"></script>
   <script src="/notam.js"></script>
   <script src="/map.js"></script>
+  <script src="/world.js"></script>
+  <script src="/airport.js"></script>
+  <script src="/diagram.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -1,9 +1,10 @@
 // Map tab: airports, controlled airspace, waypoints and SIGMETs on one full-height map.
 // Loaded after notam.js and before app.js. It only defines things: helpers from app.js ($, esc, current, baseTiles, ...)
-// and notam.js (NF_HAZ, nfT, nfAlt, ...) are used inside functions, which run once every file has loaded.
+// and notam.js (nfNow, nfT) are used inside functions, which run once every file has loaded.
 
 // ---------- State ----------
 let bigMap = null;
+const MAP_MIN_ZOOM = 3;          // the day and night layer goes further out
 const mapLayers = {};            // Leaflet layer groups: airports, airspace, badges, waypoints, sigmet
 const mapTimers = {};
 const mapRequests = {};          // newest request per kind of data, so an older one can be cancelled
@@ -45,7 +46,7 @@ function labelSpace(gap) {
 }
 
 // Short messages at the top of the map. Each layer has its own line; empty text removes it.
-const mapNotes = { airspace: "", sigmet: "" };
+const mapNotes = { day: "", fir: "", airspace: "", sigmet: "" };
 function setMapNote(kind, text) {
   mapNotes[kind] = text;
   const el = $("#map-note");
@@ -61,21 +62,28 @@ function initBigMap() {
   if (!el || typeof L === "undefined") return;
   if (bigMap) { setTimeout(() => bigMap.invalidateSize(), 0); return; }
   bigMap = L.map(el, {
-    minZoom: 3,
+    minZoom: MAP_MIN_ZOOM,
     maxZoom: 18,
     maxBounds: [[-85, -180], [85, 180]],
     zoomSnap: 0.25,
     maxBoundsViscosity: 1.0,
   }).setView([50.5, 10.5], 6);
-  baseTiles(false).addTo(bigMap);
+  baseTiles().addTo(bigMap);
 
-  // Panes set the stacking order: tiles (200) < SIGMET < airspace < markers (600)
+  // Panes set the stacking order: tiles (200) < day and night < FIRs < SIGMET < airspace < markers (600)
+  bigMap.createPane("daylight").style.zIndex = 320;
+  bigMap.createPane("firs").style.zIndex = 330;
+  bigMap.createPane("firLabels").style.zIndex = 360;
+  ["daylight", "firs", "firLabels"].forEach((k) => { bigMap.getPane(k).style.pointerEvents = "none"; });
   bigMap.createPane("sigmet").style.zIndex = 340;
   bigMap.createPane("airspace").style.zIndex = 350;
-  ["sigmet", "airspace", "badges", "waypoints", "airports"].forEach((k) => { mapLayers[k] = L.layerGroup().addTo(bigMap); });
+  ["firs", "firLabels", "sigmet", "airspace", "badges", "waypoints", "airports"].forEach((k) => { mapLayers[k] = L.layerGroup().addTo(bigMap); });
+  mapLayers.firRenderer = L.canvas({ pane: "firs", padding: 0.3 });
 
   // Leaflet stacks the top-left controls in this order, below the zoom buttons
   addFullscreenControl(bigMap, el);
+  addDayControl();
+  addFirControl();
   addSigmetControl();
   addAirspaceControl();
   addLegendControl();
@@ -91,7 +99,16 @@ function initBigMap() {
   bigMap.on("moveend", onMapMoved);
   bigMap.on("resize", () => { if (airOn) updateAirMinZoom(); });
   bigMap.on("click", onMapClick);
+  addWorldEvents();
   loadBigAirports();
+}
+
+// Open the Map tab, zoomed in on one place (the airport page's map does this when you click it)
+function openMapAt(lat, lon) {
+  navTo("map");
+  if (!bigMap) return;
+  bigMap.invalidateSize();
+  bigMap.setView([lat, lon], 13.5, { animate: false });
 }
 
 // Wait for a short pause in panning or zooming before asking the server for new data
@@ -141,6 +158,11 @@ function addLegendControl() {
 // ---------- Airports ----------
 async function loadBigAirports() {
   if (!bigMap) return;
+  if (bigMap.getZoom() < MAP_MIN_ZOOM) {      // whole world: airport labels would cover it
+    if (mapRequests.airports) mapRequests.airports.abort();
+    mapLayers.airports.clearLayers();
+    return;
+  }
   const q = boundsQuery();
   q.set("zoom", Math.round(bigMap.getZoom()));
   try {
@@ -284,6 +306,7 @@ function addAirspaceControl() {
 
 // ---------- Airspace: switch on/off, load, draw ----------
 function setAirspace(on) {
+  if (on) setDaylight(false);              // it needs the whole world, airspace a close view
   airOn = on;
   setPressed(airBtn, on);
   airStrip.hidden = !on;
@@ -298,7 +321,7 @@ function setAirspace(on) {
     loadWaypoints();
   } else {
     bigMap.attributionControl.removeAttribution(AIR_ATTR);
-    bigMap.setMinZoom(3);
+    bigMap.setMinZoom(MAP_MIN_ZOOM);
     airData = [];
     wpData = [];
     ["airspace", "badges", "waypoints"].forEach((k) => mapLayers[k].clearLayers());
@@ -448,7 +471,34 @@ const SIG_ICON = '<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="t
 const SIG_LEGEND = ["CONV", "TURB", "ICE", "MTW", "VA", "TC", "DS", "RDOACT"];
 const SIG_QUALIFIER = { SEV: "Severe", EMBD: "Embedded", OBSC: "Obscured", FRQ: "Frequent", SQL: "Squall line", ISOL: "Isolated", OCNL: "Occasional", HVY: "Heavy" };
 
-const sigHazard = (i) => NF_HAZ[i.hazard] || NF_HAZ.OTHER;
+const SIG_HAZ = {
+  TURB: { label: "Turbulence", color: "#e08a1a", code: "TURB" },
+  ICE: { label: "Icing", color: "#3fb6d6", code: "ICE" },
+  CONV: { label: "Thunderstorms", color: "#e04a4a", code: "TS" },
+  VA: { label: "Volcanic ash", color: "#8d6e63", code: "VA" },
+  TC: { label: "Tropical cyclone", color: "#9b6bd8", code: "TC" },
+  DS: { label: "Duststorm", color: "#c9a04b", code: "DS" },
+  SS: { label: "Sandstorm", color: "#c9a04b", code: "SS" },
+  RDOACT: { label: "Radioactive cloud", color: "#d6b400", code: "RAD" },
+  MTW: { label: "Mountain wave", color: "#5f8f3a", code: "MTW" },
+  MTN: { label: "Mountain obscuration", color: "#78909c", code: "MTN" },
+  IFR: { label: "IFR conditions", color: "#2f7de1", code: "IFR" },
+  OTHER: { label: "Other hazard", color: "#6c7a89", code: "?" },
+};
+
+function sigAlt(ft, top) {
+  if (ft == null || ft === "") return top ? "unlimited" : "surface";
+  const n = Number(ft);
+  if (!Number.isFinite(n)) return String(ft);
+  if (n <= 0) return "surface";
+  return n >= 18000 ? `FL${mtPad(Math.round(n / 100), 3)}` : `${mtNum(Math.round(n))} ft`;
+}
+function sigDir(d) {
+  if (d == null || d === "") return "";
+  return typeof d === "number" ? `${mtPad(d, 3)}°` : String(d);
+}
+
+const sigHazard = (i) => SIG_HAZ[i.hazard] || SIG_HAZ.OTHER;
 const sigActive = () => sigItems.filter((i) => !(i.to && nfNow() >= i.to));
 
 function addSigmetControl() {
@@ -560,15 +610,16 @@ function onMapClick(e) {
   const airspaces = airData
     .filter((a) => airStyle(a) && ptInGeom([lng, lat], a.geometry))
     .sort((p, q) => p.lower_ft - q.lower_ft || p.upper_ft - q.upper_ft);
-  if (sigmets.length || airspaces.length) openMapPopup(e.latlng, sigmets, airspaces);
+  const fir = firAt(e.latlng);
+  if (sigmets.length || airspaces.length || fir) openMapPopup(e.latlng, sigmets, airspaces, fir);
 }
 
-function openMapPopup(latlng, sigmets, airspaces) {
+function openMapPopup(latlng, sigmets, airspaces, fir = null) {
   const section = (title, items, row) => (items.length
     ? `<h4>${title} <span>${items.length}</span></h4>${items.map(row).join("")}` : "");
   L.popup({ className: "map-pop", minWidth: 280, maxWidth: 320 })
     .setLatLng(latlng)
-    .setContent(`<div class="mp-scroll">${section("SIGMET", sigmets, sigmetRow)}${section("Airspace, lowest first", airspaces, airspaceRow)}</div>`)
+    .setContent(`<div class="mp-scroll">${section("Flight information region", fir ? [fir] : [], firRow)}${section("SIGMET", sigmets, sigmetRow)}${section("Airspace, lowest first", airspaces, airspaceRow)}</div>`)
     .openOn(bigMap);
 }
 
@@ -597,11 +648,11 @@ function sigmetRow(i) {
   const qualifier = SIG_QUALIFIER[i.qualifier];
   const title = qualifier ? `${qualifier} ${hz.label.toLowerCase()}` : hz.label;
   const when = upcoming ? `Starts ${nfT(i.from)}` : i.to ? `Until ${nfT(i.to)}` : "In force";
-  const moving = Number(i.spd) > 0 ? `Moving ${nfDir(i.dir)} at ${i.spd} kt` : "";
+  const moving = Number(i.spd) > 0 ? `Moving ${sigDir(i.dir)} at ${i.spd} kt` : "";
   // Some SIGMETs come without decoded levels. Say so, rather than guess "surface to unlimited".
   const noLevels = i.base_ft == null && i.top_ft == null;
   const limits = noLevels ? `<span>Levels:</span><span>see text</span>`
-    : `<span>${esc(nfAlt(i.top_ft, true))}</span><span>${esc(nfAlt(i.base_ft, false))}</span>`;
+    : `<span>${esc(sigAlt(i.top_ft, true))}</span><span>${esc(sigAlt(i.base_ft, false))}</span>`;
   return `
     <div class="mp-row" style="--c:${hz.color}">
       <span class="mp-chip">${esc(hz.code)}</span>
@@ -629,7 +680,7 @@ function mapLegendHtml() {
     [wpSymbol("ndb"), "NDB"],
     [wpSymbol("dme"), "DME, TACAN"],
   ].map(([symbol, text]) => row(symbol, text)).join("");
-  const hazards = SIG_LEGEND.map((k) => row(chip(NF_HAZ[k].color, NF_HAZ[k].code), esc(NF_HAZ[k].label))).join("");
+  const hazards = SIG_LEGEND.map((k) => row(chip(SIG_HAZ[k].color, SIG_HAZ[k].code), esc(SIG_HAZ[k].label))).join("");
   return `
     <h2>Map legend</h2>
     <div class="lg-grid">
@@ -638,6 +689,6 @@ function mapLegendHtml() {
       <div><h3>Waypoints</h3>${waypoints}</div>
       <div><h3>SIGMET</h3>${hazards}<p class="muted note">A dashed outline has not started yet.</p></div>
     </div>
-    <p class="muted note">Click the map to list everything at that point. Only layers that are switched on are listed. Airspace heights are AGL, AMSL or flight level, as published. <span id="air-imported"></span></p>
-    <p class="muted note">Airspace: openAIP (CC BY-NC 4.0); add countries in Settings. SIGMETs: NOAA Aviation Weather Center. Planning aid only, not for navigation.</p>`;
+    <p class="muted note">Click the map to list everything at that point. FIR outlines are not official boundaries. Airspace heights are AGL, AMSL or flight level, as published. <span id="air-imported"></span></p>
+    <p class="muted note">Airspace: openAIP (CC BY-NC 4.0); add countries in Settings. SIGMETs: NOAA Aviation Weather Center. FIRs: VATSIM VAT-Spy Data Project and Wikipedia (CC BY-SA 4.0). Cities: Natural Earth. Planning aid only, not for navigation.</p>`;
 }

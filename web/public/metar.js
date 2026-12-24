@@ -6,6 +6,11 @@ const METAR_TTL_MS = 120000;
 const metarCache = {};
 let metarState = { icao: null, status: "idle", error: null, reports: [], station: null, source: null, fetchedAt: 0, selected: 0, rwy: null };
 
+// Compass style: runway horizontal (false) or north at the top (true). Remembered in this browser.
+const MT_NORTH_KEY = "aviation.northup.v1";
+let mtNorthUp = false;
+try { mtNorthUp = localStorage.getItem(MT_NORTH_KEY) === "1"; } catch (e) { /* private mode */ }
+
 const MT_CAT = { VFR: { color: "#2e9d57" }, MVFR: { color: "#2f7de1" }, IFR: { color: "#e04a4a" }, LIFR: { color: "#a233c6" } };
 const MT_CLOUD = { FEW: "#9fd3ff", SCT: "#86d9a0", BKN: "#ffcb6b", OVC: "#ff8f8f", VV: "#c79bff" };
 const MT_OKTAS = { FEW: [1, 2], SCT: [3, 4], BKN: [5, 7], OVC: [8, 8] };
@@ -92,13 +97,12 @@ function mtCarb(t, td, wxs) {
   else if (t >= -10 && t <= 30 && rh >= 30) level = 1;
   const wet = (wxs || []).some((w) => /rain|drizzle|snow|mist|fog|thunderstorm|hail|ice pellets|shower/i.test(w.text));
   if (wet && t >= -10 && t <= 30 && level < 3) level += 1;
-  const info = [
-    { label: "Unlikely", color: "#2e9d57", text: "Outside the usual carb-icing conditions." },
-    { label: "Low", color: "#b89400", text: "Light icing is possible, mostly at low power." },
-    { label: "Moderate", color: "#e08a1a", text: "Icing is likely. Apply carb heat as your POH says." },
-    { label: "High", color: "#e04a4a", text: "Serious icing is possible at any power setting. Apply carb heat as your POH says." },
+  return [
+    { label: "Low", color: "#2e9d57" },
+    { label: "Low", color: "#2e9d57" },
+    { label: "Medium", color: "#e08a1a" },
+    { label: "High", color: "#e04a4a" },
   ][level];
-  return info;
 }
 
 // ---------- runways and wind components ----------
@@ -147,16 +151,16 @@ function mtPickEnd(ends, rep) {
   return { end: chosen, best };
 }
 
-// ---------- compass with the runway horizontal ----------
+// ---------- compass: runway horizontal, or north at the top ----------
 function mtCompass(w, end) {
   const S = 340, c = S / 2, R = 128;
-  const H = end ? end.hdg : 90;            // heading that points to the right of the picture (no runway: north up)
+  const H = end && !mtNorthUp ? end.hdg : 90;      // the heading that points to the right of the picture (90 = north up)
   const f = (n) => n.toFixed(1);
   const pt = (b, r) => {
     const a = ((b - H) * Math.PI) / 180;   // screen angle, clockwise from "right"
     return [c + r * Math.cos(a), c + r * Math.sin(a)];
   };
-  let s = `<svg viewBox="0 0 ${S} ${S}" class="mt-cmp" role="img" aria-label="Wind compared with the runway">`;
+  let s = `<svg viewBox="24 24 ${S - 48} ${S - 48}" class="mt-cmp" role="img" aria-label="Wind compared with the runway">`;
   s += `<circle cx="${c}" cy="${c}" r="${R}" class="cmp-ring"/>`;
   for (let b = 0; b < 360; b += 10) {
     const major = b % 30 === 0;
@@ -173,12 +177,10 @@ function mtCompass(w, end) {
     const span = (w.var_to - w.var_from + 360) % 360;
     s += `<path d="M${f(x1)} ${f(y1)} A${R + 9} ${R + 9} 0 ${span > 180 ? 1 : 0} 1 ${f(x2)} ${f(y2)}" class="cmp-var"/>`;
   }
+  const RL = 174, RW = 34;                           // runway length and width
   if (end) {
-    const L = 168, Wd = 22;
-    s += `<rect x="${c - L / 2}" y="${c - Wd / 2}" width="${L}" height="${Wd}" rx="2" class="rwy-body"/>
-      <line x1="${c - L / 2 + 36}" y1="${c}" x2="${c + L / 2 - 36}" y2="${c}" class="rwy-cl"/>
-      <text x="${c - L / 2 + 6}" y="${c}" class="rwy-id" text-anchor="start">${esc(end.ident)}</text>
-      <text x="${c + L / 2 - 6}" y="${c}" class="rwy-id" text-anchor="end">${esc(end.opp)}</text>`;
+    s += `<g transform="rotate(${f(end.hdg - H)} ${c} ${c})"><rect x="${c - RL / 2}" y="${c - RW / 2}" width="${RL}" height="${RW}" rx="2" class="rwy-body"/>
+      <line x1="${c - RL / 2 + 40}" y1="${c}" x2="${c + RL / 2 - 40}" y2="${c}" class="rwy-cl"/></g>`;
   }
   if (w && w.dir != null && w.speed_kt) {
     const a = ((w.dir - H) * Math.PI) / 180;
@@ -188,12 +190,18 @@ function mtCompass(w, end) {
       const x0 = c + (ux * L) / 2, y0 = c + (uy * L) / 2;      // tail (upwind)
       const x1 = c - (ux * L) / 2, y1 = c - (uy * L) / 2;      // tip (downwind)
       const hx = -ux, hy = -uy, nx = -hy, ny = hx;
-      const bx = x1 - hx * 16, by = y1 - hy * 16;
+      const bx = x1 - hx * 20, by = y1 - hy * 20;
       return `<line x1="${f(x0)}" y1="${f(y0)}" x2="${f(bx)}" y2="${f(by)}" class="${cls}"/>
-        <path d="M${f(x1)} ${f(y1)} L${f(bx + nx * 8)} ${f(by + ny * 8)} L${f(bx - nx * 8)} ${f(by - ny * 8)}Z" class="${cls} head"/>`;
+        <path d="M${f(x1)} ${f(y1)} L${f(bx + nx * 11)} ${f(by + ny * 11)} L${f(bx - nx * 11)} ${f(by - ny * 11)}Z" class="${cls} head"/>`;
     };
     if (w.gust_kt && w.gust_kt > w.speed_kt) s += arrow(w.gust_kt, "cmp-gust");
     s += arrow(w.speed_kt, "cmp-wind");
+  }
+  if (end) {                                         // runway numbers go on last, upright, so the arrow never hides them
+    [[end.hdg + 180, end.ident], [end.hdg, end.opp]].forEach(([b, ident]) => {
+      const [tx, ty] = pt(b, RL / 2 - 20);
+      s += `<text x="${f(tx)}" y="${f(ty)}" class="rwy-id">${esc(ident)}</text>`;
+    });
   }
   return s + "</svg>";
 }
@@ -241,8 +249,7 @@ function mtWindCard(rep, ends, end, best) {
         <div class="mt-comp-row"><span class="mt-k">CW</span><span class="mt-v">${cw} kt</span><span class="mt-s">${cw === 0 ? "none" : comp.side === "right" ? "from the right" : "from the left"}</span></div>
         <div class="mt-comp-row${tail ? " tail" : ""}"><span class="mt-k">${tail ? "TW" : "HW"}</span><span class="mt-v">${Math.abs(hw)} kt</span><span class="mt-s">${tail ? "tailwind" : "headwind"}</span></div>
         ${gust}
-        <div class="mt-clockbox">${mtClock(comp)}<div class="mt-clocktxt">Wind from your <b>${comp.hour} o'clock</b></div></div>
-        <p class="muted note">Clock rule: 1 o'clock is about half the wind as crosswind, 2 o'clock roughly 90%, 3 o'clock all of it. The figures above are calculated exactly.</p>`;
+        <div class="mt-clockbox" title="Clock rule: 1 o'clock is about half the wind as crosswind, 2 o'clock roughly 90%, 3 o'clock all of it.">${mtClock(comp)}<div class="mt-clocktxt">Wind from your <b>${comp.hour} o'clock</b></div></div>`;
     }
   }
   const buttons = ends.map((e) =>
@@ -251,16 +258,18 @@ function mtWindCard(rep, ends, end, best) {
     <div class="card">
       <h2>Wind and runway</h2>
       <div class="mt-wind-body">
-        <div class="mt-cmp-wrap">${mtCompass(w, end)}<div class="mt-cmp-cap">${esc(cap)}</div></div>
+        <div class="mt-cmp-wrap">
+          <button type="button" class="mt-north${mtNorthUp ? " active" : ""}" data-mt-north aria-pressed="${mtNorthUp}" title="${mtNorthUp ? "Turn the dial so the runway is horizontal" : "Turn the dial so north is at the top"}"><svg viewBox="0 0 12 14" aria-hidden="true"><path d="M6 1L11 13L6 10L1 13Z"/></svg>North</button>
+          ${mtCompass(w, end)}<div class="mt-cmp-cap">${esc(cap)}</div></div>
         <div class="mt-comp">${side}</div>
       </div>
-      ${ends.length ? `<div class="mt-rwys">${buttons}<span class="muted note">★ most headwind. METAR wind and the runway headings are both true.</span></div>` : ""}
+      ${ends.length ? `<div class="mt-rwys">${buttons}<span class="muted note">★ most headwind</span></div>` : ""}
     </div>`;
 }
 
 // ---------- cloud chart: one cloud per okta ----------
 function mtCloudChart(rep) {
-  const W = 640, H = 340, L = 64, R = 112, T = 18, B = 34;
+  const W = 640, H = 340, L = 64, R = 116, T = 30, B = 20;
   const pw = W - L - R, ph = H - T - B;
   const layers = (rep.clouds || []).filter((c) => c.base_ft != null && MT_OKTAS[c.cover]);
   const vv = rep.vv_ft != null ? rep.vv_ft : null;
@@ -280,7 +289,7 @@ function mtCloudChart(rep) {
   for (let ft = 0; ft <= maxFt; ft += step) {
     s += `<line x1="${L}" y1="${f(y(ft))}" x2="${L + pw}" y2="${f(y(ft))}" class="mt-gl"/><text x="${L - 8}" y="${f(y(ft))}" class="mt-ax" text-anchor="end">${mtNum(ft)}</text>`;
   }
-  s += `<text x="${L - 8}" y="${T - 6}" class="mt-ax" text-anchor="end">ft</text>`;
+  s += `<text x="${L - 8}" y="${T - 18}" class="mt-ax" text-anchor="end">ft</text>`;
   s += `<rect x="${L}" y="${f(y(0))}" width="${pw}" height="6" class="mt-ground"/>`;
 
   if (vv != null) {
@@ -299,6 +308,7 @@ function mtCloudChart(rep) {
   });
   chips.sort((p, q) => p.y - q.y);
   for (let i = 1; i < chips.length; i++) if (chips[i].y - chips[i - 1].y < 20) chips[i].y = chips[i - 1].y + 20;
+  for (let i = chips.length - 1, max = H - 12; i >= 0; i--, max -= 20) chips[i].y = Math.min(chips[i].y, max);   // stay inside the picture
   chips.forEach((c) => {
     const w = 18 + c.text.length * 6.6;
     s += `<rect x="${f(W - w - 2)}" y="${f(c.y - 9)}" width="${f(w)}" height="18" rx="9" fill="${c.col}"/><text x="${f(W - w / 2 - 2)}" y="${f(c.y)}" class="mt-chip">${esc(c.text)}</text>`;
@@ -334,11 +344,7 @@ const MT_SUN = (() => {
     const jset = J2000 + a + 0.0053 * Math.sin(b.M) - 0.0069 * Math.sin(2 * b.L);
     return { rise: fromJ(b.jn - (jset - b.jn)), set: fromJ(jset), noon, dec: b.dec };
   }
-  function altitude(ms, lat, noonMs, dec) {
-    const phi = rad * lat, h = ((ms - noonMs) / 3600000) * 15 * rad;
-    return Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(h)) / rad;
-  }
-  return { times, altitude };
+  return { times };
 })();
 
 function mtSun() {
@@ -347,77 +353,78 @@ function mtSun() {
   const lat = a.latitude_deg, lon = a.longitude_deg;
   const tz = mtTz();
   const tzName = tz ? tz.name : "UTC", off = tz ? tz.offset_minutes : 0;
+  const HOUR = 3600000, DAY = 24 * HOUR;
   const now = Date.now();
-  const dayStart = Math.floor((now + off * 60000) / 86400000) * 86400000 - off * 60000;   // local midnight
-  const probe = dayStart + 12 * 3600000;
+  const dayStart = Math.floor((now + off * 60000) / DAY) * DAY - off * 60000;   // local midnight
+  const probe = dayStart + DAY / 2;
   const sun = MT_SUN.times(probe, lat, lon, -0.833);
   const civ = MT_SUN.times(probe, lat, lon, -6);
   const fmt = (ms) => mtClockStr(ms, tzName);
-  const dur = (ms) => `${Math.floor(ms / 3600000)} h ${mtPad(Math.round((ms % 3600000) / 60000))} min`;
+  const dur = (ms) => {
+    const min = Math.round(ms / 60000);
+    return `${Math.floor(min / 60)} h ${mtPad(min % 60)} min`;
+  };
 
-  const W = 480, H = 214, L = 20, pw = W - 2 * L, y0 = 136, A = 94;
-  const xOf = (ms) => L + ((ms - dayStart) / 86400000) * pw;
-  const alts = [];
-  for (let i = 0; i <= 96; i++) alts.push(MT_SUN.altitude(dayStart + i * 900000, lat, sun.noon, sun.dec));
-  const maxAlt = Math.max(5, ...alts);
-  const yOf = (alt) => (alt >= 0 ? y0 - (alt / maxAlt) * A : y0 + Math.min(40, (-alt / maxAlt) * A * 0.5));
+  // A bell curve around solar noon. Its width is chosen so that it crosses the horizon exactly at sunrise and
+  // sunset. Times along the bottom are exact; the height is only for looks, not the sun's true elevation.
+  const W = 480, H = 190, L = 16, pw = W - 2 * L, top = 26, bottom = 150;
+  const HZ = { day: 0, night: 1.12 }[sun.polar] ?? 0.36;         // height of the horizon, as a part of the bell
+  const sigma = sun.polar ? 4.5 * HOUR : (sun.set - sun.rise) / 2 / Math.sqrt(2 * Math.log(1 / HZ));
+  const xOf = (ms) => L + ((ms - dayStart) / DAY) * pw;
+  const bell = (ms) => Math.exp(-(((ms - sun.noon) / sigma) ** 2) / 2);
+  const yAt = (h) => bottom - h * (bottom - top);
   const f1 = (n) => n.toFixed(1);
-
   let curve = "";
-  alts.forEach((alt, i) => { curve += `${i ? "L" : "M"}${f1(xOf(dayStart + i * 900000))} ${f1(yOf(alt))} `; });
-
-  let day = "";
-  if (sun.polar !== "night") {
-    const rise = sun.polar === "day" ? dayStart : sun.rise, set = sun.polar === "day" ? dayStart + 86400000 : sun.set;
-    let d = `M${f1(xOf(rise))} ${y0} `;
-    for (let i = 0; i <= 72; i++) {
-      const ms = rise + ((set - rise) * i) / 72;
-      d += `L${f1(xOf(ms))} ${f1(yOf(Math.max(0, MT_SUN.altitude(ms, lat, sun.noon, sun.dec))))} `;
-    }
-    day = `<path d="${d}L${f1(xOf(set))} ${y0}Z" class="sun-day"/>`;
+  for (let i = 0; i <= 144; i++) {
+    const ms = dayStart + (i * DAY) / 144;
+    curve += `${i ? "L" : "M"}${f1(xOf(ms))} ${f1(yAt(bell(ms)))}`;
   }
+  const y0 = yAt(HZ);
+
   let marks = "";
   if (!sun.polar) {
-    marks += `<circle cx="${f1(xOf(sun.rise))}" cy="${y0}" r="3.5" class="sun-ico"/><circle cx="${f1(xOf(sun.set))}" cy="${y0}" r="3.5" class="sun-ico"/>`;
-    marks += `<text x="${f1(xOf(sun.rise) - 6)}" y="${y0 + 17}" class="sun-lbl" text-anchor="end">↑ ${fmt(sun.rise)}</text>`;
-    marks += `<text x="${f1(xOf(sun.set) + 6)}" y="${y0 + 17}" class="sun-lbl" text-anchor="start">↓ ${fmt(sun.set)}</text>`;
+    [[sun.rise, "Sunrise"], [sun.set, "Sunset"]].forEach(([ms, name]) => {
+      marks += `<circle cx="${f1(xOf(ms))}" cy="${f1(y0)}" r="4" class="sun-dot"><title>${name} ${fmt(ms)}</title></circle>`;
+    });
   }
   let ticks = "";
   for (let h = 0; h <= 24; h += 6) {
-    const x = L + (h / 24) * pw;
-    ticks += `<line x1="${f1(x)}" y1="${y0 + 46}" x2="${f1(x)}" y2="${y0 + 52}" class="sun-tick"/><text x="${f1(x)}" y="${H - 6}" class="sun-lbl" text-anchor="middle">${mtPad(h)}</text>`;
+    const x = L + (h / 24) * pw, anchor = h === 0 ? "start" : h === 24 ? "end" : "middle";
+    ticks += `<text x="${f1(x)}" y="${H - 14}" class="sun-lbl" text-anchor="${anchor}">${mtPad(h)}:00</text>`;
   }
-  const altNow = MT_SUN.altitude(now, lat, sun.noon, sun.dec);
-  const xn = xOf(now), yn = yOf(altNow);
-  let icon;
-  if (altNow > 0) {
-    let rays = "";
-    for (let k = 0; k < 8; k++) {
-      const r = (k * Math.PI) / 4;
-      rays += `<line x1="${f1(xn + 11 * Math.cos(r))}" y1="${f1(yn + 11 * Math.sin(r))}" x2="${f1(xn + 15 * Math.cos(r))}" y2="${f1(yn + 15 * Math.sin(r))}" stroke="#f5c518" stroke-width="2" stroke-linecap="round"/>`;
-    }
-    icon = `<circle cx="${f1(xn)}" cy="${f1(yn)}" r="7.5" class="sun-ico"/>${rays}`;
-  } else {
-    icon = `<path d="M${f1(xn)} ${f1(yn - 8)} a8 8 0 1 0 8 8 a6 6 0 1 1 -8 -8z" class="moon-ico"/>`;
-  }
-  const svg = `<svg viewBox="0 0 ${W} ${H}" class="mt-chart" role="img" aria-label="Sun position through the day">
-    ${day}<line x1="${L}" y1="${y0}" x2="${W - L}" y2="${y0}" class="sun-hz"/><path d="${curve}" class="sun-curve"/>${marks}${ticks}${icon}</svg>`;
+  const up = sun.polar ? sun.polar === "day" : now >= sun.rise && now < sun.set;
+  const xn = xOf(now), yn = yAt(bell(now));
+  const icon = up
+    ? `<circle cx="${f1(xn)}" cy="${f1(yn)}" r="19" class="sun-halo"/><circle cx="${f1(xn)}" cy="${f1(yn)}" r="9" class="sun-ico"/>`
+    : `<circle cx="${f1(xn)}" cy="${f1(yn)}" r="15" class="moon-halo"/><path d="M${f1(xn + 2)} ${f1(yn - 8)}a8 8 0 1 0 6 12a7 7 0 0 1 -6 -12z" class="moon-ico"/>`;
+  const svg = `<svg viewBox="0 0 ${W} ${H}" class="mt-chart mt-sun" role="img" aria-label="The sun through the day">
+    <defs>
+      <linearGradient id="sun-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc83d" stop-opacity="0.6"/><stop offset="1" stop-color="#ff8a3d" stop-opacity="0.12"/></linearGradient>
+      <clipPath id="sun-above"><rect width="${W}" height="${f1(Math.min(y0, bottom))}"/></clipPath>
+      <clipPath id="sun-below"><rect y="${f1(y0)}" width="${W}" height="${H}"/></clipPath>
+    </defs>
+    <path d="${curve}L${W - L} ${bottom}L${L} ${bottom}Z" fill="url(#sun-grad)" clip-path="url(#sun-above)"/>
+    <line x1="${L}" y1="${f1(y0)}" x2="${W - L}" y2="${f1(y0)}" class="sun-hz"/>
+    <path d="${curve}" class="sun-curve" clip-path="url(#sun-above)"/><path d="${curve}" class="sun-curve night" clip-path="url(#sun-below)"/>
+    ${marks}${ticks}${icon}</svg>`;
 
-  const lines = [];
-  if (sun.polar === "day") lines.push("The sun stays above the horizon all day.");
-  else if (sun.polar === "night") lines.push("The sun stays below the horizon all day.");
-  else {
-    lines.push(`Sunrise <b>${fmt(sun.rise)}</b> · Sunset <b>${fmt(sun.set)}</b> · Daylight ${dur(sun.set - sun.rise)}`);
-    if (!civ.polar) lines.push(`Civil twilight ${fmt(civ.rise)} to ${fmt(civ.set)}`);
-    if (now < sun.rise) lines.push(`Sunrise in ${dur(sun.rise - now)}`);
-    else if (now < sun.set) lines.push(`Sunset in ${dur(sun.set - now)}`);
+  let facts, next = "";
+  if (sun.polar) {
+    facts = `<p class="mt-sunnote">The sun stays ${sun.polar === "day" ? "above" : "below"} the horizon all day.</p>`;
+  } else {
+    const fact = (label, value) => `<div><span>${label}</span><b>${value}</b></div>`;
+    facts = `<div class="mt-sunfacts">${fact("Sunrise", fmt(sun.rise))}${fact("Daylight", dur(sun.set - sun.rise))}${fact("Sunset", fmt(sun.set))}</div>`;
+    if (now < sun.rise) next = `Sunrise in ${dur(sun.rise - now)}`;
+    else if (now < sun.set) next = `Sunset in ${dur(sun.set - now)}`;
     else {
-      const tm = MT_SUN.times(probe + 86400000, lat, lon, -0.833);
-      if (!tm.polar) lines.push(`Sunrise tomorrow at ${fmt(tm.rise)}`);
+      const tomorrow = MT_SUN.times(probe + DAY, lat, lon, -0.833);
+      if (!tomorrow.polar) next = `Sunrise tomorrow at ${fmt(tomorrow.rise)}`;
     }
   }
-  lines.push(`<span class="muted">Local time at the airport (${esc(tzName)})</span>`);
-  return svg + `<div class="mt-sunlines">${lines.map((l) => `<p>${l}</p>`).join("")}</div>`;
+  const twilight = civ.polar ? "" : `Civil twilight ${fmt(civ.rise)} – ${fmt(civ.set)}`;
+  return `${svg}${facts}
+    <p class="mt-sunnote">${[next, twilight].filter(Boolean).join(" · ")}</p>
+    <p class="mt-sunnote muted">Local time at the airport (${esc(tzName)})</p>`;
 }
 
 // ---------- boxes, temperatures, raw METAR, sources ----------
@@ -473,29 +480,23 @@ function mtTemps(rep) {
   }
   const table = rows.map(([k, v, n]) => `<tr><td>${esc(k)}</td><td class="v">${esc(v)}</td><td class="muted">${esc(n)}</td></tr>`).join("");
   const carb = mtCarb(t, td, rep.weather);
-  const carbHtml = carb
-    ? `<div class="mt-carb"><div class="mt-carb-title">Carb icing risk</div><div class="mt-carb-chip" style="background:${carb.color}">${esc(carb.label)}</div>
-        <p>${esc(carb.text)}</p><p class="muted note">A simplified rule of thumb from temperature, humidity and weather. It is not the official CAA/FAA chart: check that, and follow your POH.</p></div>`
-    : `<div class="mt-carb"><div class="mt-carb-title">Carb icing risk</div><p class="muted">Needs both temperature and dew point.</p></div>`;
+  const carbHtml = `<div class="mt-carb" title="Rule of thumb from temperature, humidity and weather. Not the official CAA/FAA chart.">
+      <span class="mt-carb-title">Carb icing risk</span>
+      <span class="mt-carb-chip" style="background:${carb ? carb.color : "var(--line)"}">${carb ? carb.label : "Unknown"}</span></div>`;
   return `<div class="mt-temp"><table class="mt-table">${table}</table>${carbHtml}</div>`;
 }
 
 function mtRawBar(rep) {
-  const a = current.airport;
-  const icao = a.icao_code || a.ident;
-  const atis = (current.frequencies || []).find((f) => (f.type || "").toUpperCase() === "ATIS" && f.frequency_mhz != null);
-  const extra = [rep.trend ? `Trend: ${rep.trend}` : "", rep.remarks ? `Remarks: ${rep.remarks}` : "", rep.auto ? "AUTO" : "", rep.cor ? "COR" : ""]
-    .filter(Boolean).map((x) => esc(x)).join(" &nbsp;·&nbsp; ");
+  const atis = (current.frequencies || []).filter((f) => (f.type || "").toUpperCase() === "ATIS" && f.frequency_mhz != null);
+  const mhz = [...new Set(atis.map((f) => f.frequency_mhz.toFixed(3)))];
   return `
-    <div class="card mt-rawbar">
-      <div class="mt-rawmain">
-        <div class="mt-raw"><code>${esc(rep.raw)}</code></div>
-        ${extra ? `<p class="muted note">${extra}</p>` : ""}
+    <div class="card">
+      <h2>Raw METAR</h2>
+      <div class="mt-rawbar">
+        <code class="mt-raw">${esc(rep.raw)}</code>
+        <div class="mt-atis"><span>ATIS</span>${mhz.length ? mhz.map((x) => `<b>${x}</b>`).join("") : "<b>—</b>"}</div>
+        ${nfButton()}
       </div>
-      <a class="mt-atis" href="https://www.liveatc.net/search/?icao=${encodeURIComponent(icao)}" target="_blank" rel="noopener noreferrer" title="Opens LiveATC's page for this airport in a new tab (not every airport is covered)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="15" r="2.2" fill="currentColor"/><path d="M7.5 10.5a6.5 6.5 0 0 1 9 0M4.5 7.5a10.5 10.5 0 0 1 15 0"/></svg>
-        <span>ATIS</span>${atis ? `<small>${atis.frequency_mhz.toFixed(3)}</small>` : ""}
-      </a>
     </div>`;
 }
 
@@ -508,26 +509,21 @@ function mtSources() {
     <div class="card sources">
       <h2>Sources</h2>
       <ul>
-        <li><a href="https://aviationweather.gov/data/api/" target="_blank" rel="noopener">NOAA Aviation Weather Center, Data API</a> <span class="muted">— METAR reports${esc(when)}. They are decoded here from the raw text.</span></li>
+        <li><a href="https://aviationweather.gov/data/api/" target="_blank" rel="noopener">NOAA Aviation Weather Center, Data API</a> <span class="muted">— METAR reports${esc(when)}.</span></li>
         <li><a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> <span class="muted">— runway headings, airfield elevation and the ATIS frequency.</span></li>
-        <li><a href="https://github.com/mourner/suncalc" target="_blank" rel="noopener">SunCalc algorithm</a> <span class="muted">— sunrise, sunset and twilight, calculated in your browser from the airport's coordinates.</span></li>
-        <li><a href="https://www.liveatc.net" target="_blank" rel="noopener">LiveATC.net</a> <span class="muted">— the ATIS button opens their page for this airport. Coverage varies, and their audio cannot be embedded here.</span></li>
-        <li><span class="muted">Calculated here: flight category (FAA VFR/MVFR/IFR/LIFR limits), wind components, QFE, pressure and density altitude (ISA formulas), humidity (Magnus formula), wind chill (Environment Canada / NWS formula), carb icing indication (simplified rule of thumb).</span></li>
+        <li><a href="https://github.com/mourner/suncalc" target="_blank" rel="noopener">SunCalc algorithm</a> <span class="muted">— sunrise, sunset and twilight.</span></li>
       </ul>
       <p class="disclaimer">Learning and planning aid only. Always check the official METAR, TAF, ATIS and NOTAMs before flying. METAR winds are true; ATIS and tower winds are magnetic.</p>
     </div>`;
 }
 
 function mtHeader(a, st) {
-  const codes = [a.icao_code || a.ident, a.iata_code].filter(Boolean)
-    .map((c) => `<span class="sep">|</span><span class="code">${esc(c)}</span>`).join("");
-  const place = [a.municipality, a.iso_region].filter(Boolean).join(", ");
   let right = "";
   if (st.status === "ok") {
     const opts = st.reports.map((r, i) => `<option value="${i}"${i === st.selected ? " selected" : ""}>${i === 0 ? "Latest · " : ""}${esc(mtObsLabel(r))}</option>`).join("");
     right = `<div class="mt-obs"><span id="mt-age" class="mt-age">${esc(mtAge(st.reports[st.selected] || st.reports[0]))}</span><select id="mt-obs" aria-label="Observation time">${opts}</select></div>`;
   }
-  return `<div class="card ap-head"><div class="ap-title"><span class="airport-name">${esc(a.name)}</span>${codes}<span class="sep">|</span><span class="place">${esc(place)}</span></div>${right}</div>`;
+  return airportHeader(a, right);
 }
 
 function mtBody(rep) {
@@ -543,7 +539,7 @@ function mtBody(rep) {
         <h2>Cloud layers</h2>
         ${mtCloudChart(rep)}
         <div class="mt-legend">${legend}</div>
-        <p class="muted note">One cloud is one okta (an eighth of the sky). A METAR reports a range, so the faint clouds are the part that may or may not be there. Heights are above the airfield.</p>
+        <p class="muted note">One cloud is one okta. Faint clouds may or may not be there. Heights are above the airfield.</p>
       </div>
     </div>
     <div class="mt-grid">
@@ -565,7 +561,7 @@ function renderMetar() {
   let body;
   if (st.status === "ok") body = mtBody(st.reports[st.selected] || st.reports[0]);
   else if (st.status === "error") body = `<div class="card"><p class="error">${esc(st.error)}</p><button type="button" class="link-btn" data-mt-retry="1">Try again</button></div>`;
-  else if (st.status === "none") body = `<div class="card"><p>No METAR was found for <b>${esc(st.icao)}</b> in the last 24 hours.</p><p class="muted">Many small airfields do not issue METARs. Try a larger airport nearby.</p></div>`;
+  else if (st.status === "none") body = `<div class="card"><p>No METAR was found for <b>${esc(st.icao)}</b> in the last 24 hours.</p><p class="muted">Many small airfields do not issue METARs. Try a larger airport nearby.</p>${nfButton()}</div>`;
   else if (st.status === "unavailable") body = `<div class="card"><p>This airport has no four-letter ICAO code, so there is no METAR to look up.</p></div>`;
   else body = `<div class="card"><p class="soon">Loading METAR…</p></div>`;
   root.innerHTML = mtHeader(a, st) + body + mtSources();
@@ -573,16 +569,14 @@ function renderMetar() {
 
 // ---------- loading ----------
 function mtRender() {
-  if (typeof activeTab !== "undefined" && activeTab === "metar") renderMetar();
+  if (activeTab === "metar") renderMetar();
 }
 
-// The latest METAR's wind also drives the arrows on the Airport page map
+// The latest METAR's wind is also drawn on the Airport page map
 function mtPushWind() {
   const rep = metarState.reports[0];
-  if (!rep || typeof window.setWind !== "function") return;
-  const w = rep.wind || {};
-  if (w.dir == null || !w.speed_kt) window.setWind(null);
-  else window.setWind(w.dir, w.speed_kt);
+  const w = rep && rep.wind;
+  setWind(w && (w.calm || w.speed_kt != null) ? { ...w, time: `${mtPad(rep.hour)}:${mtPad(rep.minute)}Z` } : null);
 }
 
 function mtApply(icao, data, at) {
@@ -614,6 +608,7 @@ async function mtLoad(icao, force, quiet) {
     if (metarState.icao !== icao) return;
     if (quiet && metarState.status === "ok") return;  // keep showing the last good report
     metarState.status = "error";
+    setWind(null);
     metarState.error = `Could not load the METAR: ${e.message}`;
     mtRender();
   }
@@ -621,9 +616,10 @@ async function mtLoad(icao, force, quiet) {
 
 // app.js calls this whenever a new airport has been loaded
 function metarAirportChanged() {
-  const code = typeof currentIcao === "function" ? currentIcao() : null;
+  const code = currentIcao();
   const icao = code && /^[A-Z]{4}$/.test(code.toUpperCase()) ? code.toUpperCase() : null;
   metarState = { icao, status: icao ? "loading" : "unavailable", error: null, reports: [], station: null, source: null, fetchedAt: 0, selected: 0, rwy: null };
+  if (current) updateWind();                         // the airport page says "loading" or "no METAR wind"
   if (icao) mtLoad(icao, false, false);
   else mtRender();
 }
@@ -636,7 +632,7 @@ function metarShown() {
 }
 
 function metarTick() {
-  if (typeof activeTab === "undefined" || activeTab !== "metar") return;
+  if (activeTab !== "metar" && activeTab !== "airport") return;      // the airport map shows the METAR wind
   const st = metarState;
   const el = document.getElementById("mt-age");
   if (el && st.status === "ok") el.textContent = mtAge(st.reports[st.selected] || st.reports[0]);
@@ -647,6 +643,12 @@ setInterval(metarTick, 30000);
 document.addEventListener("click", (e) => {
   const rb = e.target.closest("[data-mt-rwy]");
   if (rb) { metarState.rwy = rb.dataset.mtRwy; renderMetar(); return; }
+  if (e.target.closest("[data-mt-north]")) {
+    mtNorthUp = !mtNorthUp;
+    try { localStorage.setItem(MT_NORTH_KEY, mtNorthUp ? "1" : "0"); } catch (err) { /* private mode */ }
+    renderMetar();
+    return;
+  }
   if (e.target.closest("[data-mt-retry]") && metarState.icao) mtLoad(metarState.icao, true, false);
 });
 document.addEventListener("change", (e) => {

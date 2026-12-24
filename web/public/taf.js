@@ -1,5 +1,5 @@
-// TAF tab: hourly forecast table that scrolls sideways, cloud-chart pop-up, nearby-TAF drop-down, original TAF, sources.
-// Loaded after metar.js and before app.js. It uses helpers from metar.js (mt*, MT_*) and app.js ($, esc, current, ...)
+// TAF tab: hourly forecast table that scrolls sideways, cloud and wind pop-ups, nearby-TAF drop-down, original TAF, sources.
+// Loaded after metar.js and before app.js. It uses helpers from metar.js (mt*, MT_*), airport.js (maps, wind) and app.js ($, esc, ...)
 // only when its functions run, which is always after all the files have loaded.
 
 const TAF_TTL_MS = 300000;
@@ -20,6 +20,12 @@ const TF_HINT = {
   PROB30: "PROB30: a 30% chance of these conditions.",
   PROB40: "PROB40: a 40% chance of these conditions.",
   FM: "FM: from this time the forecast changes to the conditions shown in this column.",
+};
+const TF_CAT_HINT = {
+  VFR: "VFR: visual flight rules. Ceiling above 3,000 ft and visibility over 8 km.",
+  MVFR: "MVFR: marginal visual flight rules. Ceiling 1,000 to 3,000 ft, or visibility 5 to 8 km.",
+  IFR: "IFR: instrument flight rules. Ceiling 500 to under 1,000 ft, or visibility 1.6 to under 5 km.",
+  LIFR: "LIFR: low instrument flight rules. Ceiling under 500 ft, or visibility under 1.6 km.",
 };
 const TF_COVER = { OVC: "Overcast", BKN: "Broken clouds", SCT: "Scattered clouds", FEW: "Few clouds" };
 
@@ -46,10 +52,6 @@ const tfBadgeCls = (o) => (o.label.indexOf("PROB") === 0 ? "prob" : o.label === 
 function tfZone() {
   const z = mtTz();
   return tafState.utc || !z ? "UTC" : z.name;
-}
-function tfZoneLabel() {
-  const z = tfZone();
-  return z === "UTC" ? "UTC" : `${z.replace(/_/g, " ")} local time`;
 }
 const tfHour = (ms) => mtClockStr(ms, tfZone());
 const tfDay = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: tfZone(), weekday: "short" }).format(new Date(ms));
@@ -85,13 +87,15 @@ function tfIconKind(st) {
   if (top === "SCT" || top === "FEW") return "partly";
   return "clear";
 }
-function tfWindCell(w) {
-  if (!w) return "—";
-  if (w.calm) return `<span class="tf-calm">Calm</span>`;
-  if (w.variable) return `<span class="tf-vrb">VRB</span>`;
-  if (w.dir == null) return "—";
+const tfWindText = (w) => (!w ? "—" : w.calm ? "Calm" : w.variable ? "VRB" : mtDeg(w.dir));
+const tfSpeedText = (w) => (!w || w.speed_kt == null ? "—" : `${w.speed_kt} kt`);
+const tfGustText = (w) => (w && w.gust_kt ? `${w.gust_kt} kt` : "—");
+const tfCeilText = (s) => (s.ceiling_ft != null ? `${mtNum(s.ceiling_ft)}\u00a0ft` : "None");
+
+function tfWindArrow(w) {
+  if (!w || w.calm || w.dir == null) return "";
   const rot = (w.dir + 180) % 360;      // the arrow points where the wind is blowing to
-  return `<svg class="tf-arrow" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="M12 2L19 13H14V22H10V13H5Z"/></svg><div>${mtDeg(w.dir)}</div>`;
+  return `<svg class="tf-arrow" viewBox="0 0 24 24" style="transform:rotate(${rot}deg)" aria-hidden="true"><path d="M12 2L19 13H14V22H10V13H5Z"/></svg>`;
 }
 
 // ---------- sun (at the airport whose TAF is shown) ----------
@@ -140,85 +144,163 @@ function tfBadges(b) {
   return s;
 }
 
+function tfChip(category, group) {
+  const hint = [TF_CAT_HINT[category], group && tfHint(group)].filter(Boolean).join(" ");
+  return `<span class="tf-chip${group ? " ov" : ""}" style="background:${MT_CAT[category].color}" title="${esc(hint)}">${esc(category)}</span>`;
+}
+
 function tfTable(bins, now) {
   const cls = (b) => [b.end <= now ? "past" : "", b.start <= now && now < b.end ? "now" : "", tfNight(b) ? "night" : ""].filter(Boolean).join(" ");
-  const row = (label, fn) => `<tr><th class="tf-lbl" scope="row">${label}</th>${bins.map((b) => fn(b, cls(b))).join("")}</tr>`;
-  const ov = (b, keys, fmt) => b.overlays
-    .filter((o) => keys.some((k) => o.given[k]))
-    .map((o) => `<div class="tf-ov" title="${esc(tfHint(o))}"><b>${esc(tfShort(o))}</b> ${fmt(o.state)}</div>`).join("");
-  const ceilText = (s) => (s.ceiling_ft != null ? `${mtNum(s.ceiling_ft)} ft` : "None");
-  const windText = (s) => (!s.wind ? "—" : s.wind.calm ? "Calm" : s.wind.variable ? "VRB" : mtDeg(s.wind.dir));
-  const speed = (s) => (!s.wind || s.wind.speed_kt == null ? "—" : `${s.wind.speed_kt} kt`);
-  const gust = (s) => (s.wind && s.wind.gust_kt ? `${s.wind.gust_kt} kt` : "—");
+  // One line for each TEMPO, PROB or BECMG group in this hour that passes the test
+  const groups = (b, test, text) => b.overlays.filter(test)
+    .map((o) => `<div class="tf-ov" title="${esc(tfHint(o))}"><b>${esc(tfShort(o))}</b> ${esc(text(o.state))}</div>`).join("");
+  const row = (label, cell, extra = "") => `<tr${extra}><th class="tf-lbl" scope="row">${label}</th>${bins.map((b) => `<td class="${cls(b)}">${cell(b)}</td>`).join("")}</tr>`;
+  // A row whose cells open a pop-up
+  const popRow = (label, kind, title, cell) => `<tr><th class="tf-lbl" scope="row">${label}</th>${bins.map((b) =>
+    `<td class="tf-open ${cls(b)}" data-tf-pop="${kind}" data-tf-bin="${b.idx}" title="${title}">${cell(b)}</td>`).join("")}</tr>`;
+  const value = (text) => `<span class="tf-cv">${esc(text)}</span>`;
+  const given = (key) => (o) => o.given[key];
 
   return `<div class="tf-scroll"><table class="tf-table"><tbody>
-    ${row("Time", (b, c) => `<td class="tf-time ${c}"><div class="tf-day">${esc(tfDay(b.start))}</div><div class="tf-hr">${esc(tfHour(b.start))}</div>${tfBadges(b)}</td>`)}
-    ${row("Code", (b, c) => {
+    ${row("Time", (b) => `<div class="tf-day">${esc(tfDay(b.start))}</div><div class="tf-hr">${esc(tfHour(b.start))}</div>${tfBadges(b)}`, ' class="tf-times"')}
+    ${row("Code", (b) => {
       const cat = b.state.flight_category;
-      const extra = b.overlays.filter((o) => o.state.flight_category !== cat)
-        .map((o) => `<div><span class="tf-chip ov" style="background:${MT_CAT[o.state.flight_category].color}" title="${esc(tfHint(o))}">${esc(o.state.flight_category)}</span></div>`).join("");
-      return `<td class="${c}"><span class="tf-chip" style="background:${MT_CAT[cat].color}">${esc(cat)}</span>${extra}</td>`;
+      return tfChip(cat) + b.overlays.filter((o) => o.state.flight_category !== cat).map((o) => `<div>${tfChip(o.state.flight_category, o)}</div>`).join("");
     })}
-    ${row("Weather", (b, c) => {
-      const extra = b.overlays.filter((o) => o.given.weather || o.given.clouds)
-        .map((o) => `<div class="tf-ov" title="${esc(tfHint(o))}"><b>${esc(tfShort(o))}</b> ${esc(tfWxLine(o.state))}</div>`).join("");
-      return `<td class="${c}">${tfIcon(tfIconKind(b.state))}<div class="tf-wx">${esc(tfWxLine(b.state))}</div>${extra}</td>`;
+    ${row("Weather", (b) => `${tfIcon(tfIconKind(b.state))}<div class="tf-wx">${esc(tfWxLine(b.state))}</div>${groups(b, (o) => o.given.weather || o.given.clouds, tfWxLine)}`)}
+    ${row("Visibility", (b) => esc(mtVis(b.state)) + groups(b, given("visibility"), mtVis))}
+    ${popRow("Ceiling", "clouds", "Show the clouds", (b) => value(tfCeilText(b.state)) + groups(b, given("clouds"), tfCeilText))}
+    ${popRow("Wind", "wind", "Show the wind on the map", (b) => tfWindArrow(b.state.wind) + value(tfWindText(b.state.wind)) + groups(b, given("wind"), (s) => tfWindText(s.wind)))}
+    ${popRow("Speed", "wind", "Show the wind on the map", (b) => value(tfSpeedText(b.state.wind)) + groups(b, given("wind"), (s) => tfSpeedText(s.wind)))}
+    ${popRow("Gusts", "gusts", "Show the gusts on the map", (b) => {
+      const gusting = (s) => !!(s.wind && s.wind.gust_kt);
+      return value(tfGustText(b.state.wind)) + groups(b, (o) => o.given.wind && (gusting(o.state) || gusting(b.state)), (s) => tfGustText(s.wind));
     })}
-    ${row("Visibility", (b, c) => `<td class="${c}">${esc(mtVis(b.state))}${ov(b, ["visibility"], (s) => esc(mtVis(s)))}</td>`)}
-    ${row("Ceiling", (b, c) => `<td class="tf-ceil ${c}" data-tf-bin="${b.idx}" title="Click for the cloud chart"><span class="tf-cv">${esc(ceilText(b.state))}</span>${ov(b, ["clouds"], (s) => esc(ceilText(s)))}</td>`)}
-    ${row("Wind", (b, c) => `<td class="${c}">${tfWindCell(b.state.wind)}${ov(b, ["wind"], (s) => esc(windText(s)))}</td>`)}
-    ${row("Speed", (b, c) => `<td class="${c}">${esc(speed(b.state))}${ov(b, ["wind"], (s) => esc(speed(s)))}</td>`)}
-    ${row("Gusts", (b, c) => `<td class="${c}">${esc(gust(b.state))}${ov(b, ["wind"], (s) => esc(gust(s)))}</td>`)}
-    ${row("Sun", (b, c) => `<td class="${c}">${tfSunEvents(b).map((ev) => `<div class="tf-sun">${ev.kind === "rise" ? TF_SUNRISE : TF_SUNSET}<span>${esc(tfHour(ev.ms))}</span></div>`).join("")}</td>`)}
+    ${row("Sun", (b) => tfSunEvents(b).map((ev) => `<div class="tf-sun">${ev.kind === "rise" ? TF_SUNRISE : TF_SUNSET}<span>${esc(tfHour(ev.ms))}</span></div>`).join(""))}
   </tbody></table></div>`;
 }
 
-// ---------- cloud pop-up ----------
-let tfModal = null;
-let tfItems = [];
-let tfSel = 0;
-let tfModalHead = "";
+// ---------- pop-ups: clouds, and wind on the airport map ----------
+// {kind: "clouds" | "wind", title, items: [{title, state}], sel, mapEl, map} while one is open
+let tfPop = null;
+const tfAirportCache = {};
 
 const tfLegend = () => [["FEW", "1–2"], ["SCT", "3–4"], ["BKN", "5–7"], ["OVC", "8"]]
   .map(([k, v]) => `<span class="mt-leg"><i style="background:${MT_CLOUD[k]}"></i>${k} · ${v} oktas</span>`).join("");
 
-function tfRenderModal() {
-  if (!tfModal) {
-    tfModal = document.createElement("div");
-    tfModal.className = "tf-modal";
-    document.body.appendChild(tfModal);
-  }
-  const it = tfItems[tfSel];
-  const st = it.state;
-  const tabs = tfItems.length > 1
-    ? `<div class="tf-seg">${tfItems.map((x, i) => `<button type="button" class="${i === tfSel ? "active" : ""}" data-tf-mtab="${i}">${esc(x.title)}</button>`).join("")}</div>`
-    : "";
-  const ceil = st.ceiling_ft != null ? `Ceiling ${mtNum(st.ceiling_ft)} ft` : "No ceiling";
-  tfModal.innerHTML = `
-    <div class="tf-modal-card" role="dialog" aria-label="Cloud forecast">
-      <div class="tf-modal-head"><b>${esc(tfModalHead)}</b><button type="button" class="tf-x" data-tf-close="1" aria-label="Close">&times;</button></div>
-      ${tabs}
-      <p class="tf-modal-sum">${esc(mtCloudSummary(st))} · ${esc(ceil)} · ${esc(st.flight_category)}</p>
-      ${mtCloudChart(st)}
-      <div class="mt-legend">${tfLegend()}</div>
-      <p class="muted note">One cloud is one okta. Faint clouds are the part of a range that may or may not be there. Heights are above the airfield.</p>
-    </div>`;
-  tfModal.style.display = "flex";
-}
-
-function tfCloseModal() {
-  if (tfModal) tfModal.style.display = "none";
-}
-
-function tfOpenCeil(idx) {
+function tfOpenPop(what, idx) {
   const t = tafState.data && tafState.data.taf;
   const b = t && t.bins[idx];
   if (!b) return;
-  tfItems = [{ title: "Prevailing", state: b.state }].concat(
-    b.overlays.filter((o) => o.given.clouds).map((o) => ({ title: `${tfShort(o)} ${tfHour(o.from)}–${tfHour(o.to)}`, state: o.state })));
-  tfSel = 0;
-  tfModalHead = `${tafState.station || ""} · ${tfDay(b.start)} ${tfHour(b.start)} · cloud forecast`;
-  tfRenderModal();
+  const kind = what === "clouds" ? "clouds" : "wind";
+  const items = [{ title: "Prevailing", state: b.state }].concat(
+    b.overlays.filter((o) => o.given[kind]).map((o) => ({ title: `${tfShort(o)} ${tfHour(o.from)}–${tfHour(o.to)}`, state: o.state })));
+  // From the gusts row, start with the first forecast that has gusts
+  const gusty = what === "gusts" ? items.findIndex((x) => x.state.wind && x.state.wind.gust_kt) : 0;
+  tfPop = { kind, items, sel: Math.max(0, gusty), title: `${tafState.station} · ${tfDay(b.start)} ${tfHour(b.start)} · ${kind === "clouds" ? "Clouds" : "Wind"}` };
+  if (kind === "wind") {
+    tfPop.mapEl = document.createElement("div");
+    tfPop.mapEl.className = "tf-windmap";
+  }
+  tfRenderPop();
+  $("#taf-dialog").showModal();
+  if (kind === "wind") tfWindMap(tfPop);
+}
+
+function tfRenderPop() {
+  const { kind, items, sel, title, mapEl } = tfPop;
+  const box = $("#taf-dialog");
+  const tabs = items.length > 1
+    ? `<div class="tf-seg">${items.map((x, i) => `<button type="button" class="${i === sel ? "active" : ""}" data-tf-mtab="${i}">${esc(x.title)}</button>`).join("")}</div>`
+    : "";
+  box.innerHTML = `
+    <div class="tf-pop-card">
+      <div class="card-head"><b>${esc(title)}</b><button type="button" class="dialog-x" data-tf-close aria-label="Close">&times;</button></div>
+      ${tabs}
+      ${kind === "clouds" ? tfCloudPop(items[sel].state) : tfWindPop(items)}
+    </div>`;
+  if (mapEl) {                                            // the same map stays while you switch between forecasts
+    box.querySelector(".tf-mapslot").replaceWith(mapEl);
+    tfAnimate(tfPop);
+  }
+}
+
+function tfCloudPop(st) {
+  const ceil = st.ceiling_ft != null ? `Ceiling ${mtNum(st.ceiling_ft)} ft` : "No ceiling";
+  return `
+    <p class="tf-pop-sum">${esc(mtCloudSummary(st))} · ${esc(ceil)} · ${esc(st.flight_category)}</p>
+    ${mtCloudChart(st)}
+    <div class="mt-legend">${tfLegend()}</div>`;
+}
+
+function tfWindPop(items) {
+  const w = items[tfPop.sel].state.wind;
+  const summary = !w ? "No wind forecast" : w.calm ? "Calm"
+    : `${w.variable ? "Variable direction" : `From ${mtDeg(w.dir)}`} at ${tfSpeedText(w)}`;
+  const gust = w && w.gust_kt ? ` · <span class="tf-gust">gusts ${esc(tfGustText(w))}</span>` : "";
+  return `
+    <p class="tf-pop-sum">${esc(summary)}${gust}</p>
+    <div class="tf-mapslot"></div>
+    ${tfVariableNote(items, w)}`;
+}
+
+// A short message when there is no single wind direction
+function tfVariableNote(items, w) {
+  let text = "";
+  if (w && w.variable) text = "Variable wind: it can come from several directions.";
+  else {
+    const winds = items.filter((x) => x.state.wind && x.state.wind.dir != null);
+    const dirs = [...new Set(winds.map((x) => mtDeg(x.state.wind.dir)))];
+    if (dirs.length > 1) text = `Several wind directions are forecast around this hour: ${dirs.join(", ")}.`;
+  }
+  return text ? `<p class="tf-pop-note">${esc(text)}</p>` : "";
+}
+
+function tfAnimate(pop) {
+  if (!pop.map) return;
+  const w = pop.items[pop.sel].state.wind;
+  if (!w || w.calm || !w.speed_kt) { clearWind(pop.mapEl); return; }
+  const dir = w.variable ? null : w.dir;
+  const winds = [{ dir, speed_kt: w.speed_kt, rgb: WIND_BLUE }];
+  if (w.gust_kt) winds.push({ dir, speed_kt: w.gust_kt, rgb: GUST_RED, gust: true });
+  animateWind(pop.mapEl, winds);
+}
+
+// Runways and position of the airport whose TAF is shown, which can be a nearby one
+async function tfAirport(icao) {
+  if (icao === currentIcao()) return current;
+  if (!tfAirportCache[icao]) {
+    const res = await fetch(`/api/airports/${encodeURIComponent(icao)}`);
+    if (!res.ok) throw new Error(res.statusText);
+    tfAirportCache[icao] = await res.json();
+  }
+  return tfAirportCache[icao];
+}
+
+async function tfWindMap(pop) {
+  const station = tafState.data.station || {};
+  let data;
+  try { data = await tfAirport(tafState.station); } catch (e) {      // no runways, but the TAF has a position
+    data = { airport: { latitude_deg: station.lat, longitude_deg: station.lon }, runways: [] };
+  }
+  if (tfPop !== pop) return;                              // closed in the meantime
+  if (typeof L === "undefined" || data.airport.latitude_deg == null || data.airport.longitude_deg == null) {
+    pop.mapEl.innerHTML = "<p class='pad'>The map could not be loaded.</p>";
+    return;
+  }
+  pop.map = fixedMap(pop.mapEl, data.airport);
+  addRunways(pop.map, data);
+  tfAnimate(pop);
+}
+
+function tfClosePop() {
+  const box = $("#taf-dialog");
+  if (box.open) box.close();                              // the close event tidies up
+}
+function tfPopClosed() {
+  if (tfPop && tfPop.map) tfPop.map.remove();
+  tfPop = null;
+  $("#taf-dialog").innerHTML = "";
 }
 
 // ---------- nearby TAFs: drop-down and notice ----------
@@ -237,7 +319,7 @@ function tfStationSelect(st) {
   if (st.station && !list.some((s) => s.icao === st.station)) list.unshift({ icao: st.station, name: "", distance_km: null });
   if (list.length < 2 && (!list.length || list[0].icao === st.origin)) return "";    // nothing else to choose from
   const opts = list.map((s) => `<option value="${esc(s.icao)}"${s.icao === st.station ? " selected" : ""}>${esc(tfStationLabel(s))}</option>`).join("");
-  return `<select id="tf-station" class="tf-station" aria-label="Airport whose TAF is shown" title="TAF shown for this airport. Pick another nearby airport to compare.">${opts}</select>`;
+  return `<select id="tf-station" class="tf-station" aria-label="Airport whose TAF is shown">${opts}</select>`;
 }
 function tfNotice(st) {
   if (!st.station || !st.origin || st.station === st.origin || !current) return "";
@@ -245,70 +327,54 @@ function tfNotice(st) {
   const me = current.airport.icao_code || current.airport.ident;
   const own = st.originHasTaf ? "" : `${esc(me)} has no TAF of its own. `;
   const where = s && s.distance_km != null ? `, ${esc(tfDist(s))} from ${esc(me)}` : "";
-  return `<p class="tf-notice">${own}Showing the TAF for <b>${esc(st.station)}</b>${s && s.name ? ` (${esc(s.name)})` : ""}${where}. Use the list to look at other nearby airports.</p>`;
+  return `<p class="tf-notice">${own}Showing the TAF for <b>${esc(st.station)}</b>${s && s.name ? ` (${esc(s.name)})` : ""}${where}.</p>`;
 }
 
 // ---------- page ----------
+const tfIssued = (t) => `Issued ${tfDay(t.issue_ms)} ${tfHour(t.issue_ms)} · ${mtAge({ obs_epoch: t.issue_ms / 1000 })}`;
+
 function tfHeader(a, st) {
-  const codes = [a.icao_code || a.ident, a.iata_code].filter(Boolean)
-    .map((c) => `<span class="sep">|</span><span class="code">${esc(c)}</span>`).join("");
-  const place = [a.municipality, a.iso_region].filter(Boolean).join(", ");
-  let right = "";
-  if (st.status === "ok") {
-    const t = st.data.taf;
-    right = `<div class="mt-obs">
-      <span id="tf-age" class="mt-age">Issued ${esc(tfDate(t.issue_ms))} · ${esc(mtAge({ obs_epoch: t.issue_ms / 1000 }))}</span>
-      <div class="tf-seg"><button type="button" data-tf-zone="local" class="${st.utc ? "" : "active"}">Local</button><button type="button" data-tf-zone="utc" class="${st.utc ? "active" : ""}">UTC</button></div>
-    </div>`;
-  }
-  return `<div class="card ap-head"><div class="ap-title"><span class="airport-name">${esc(a.name)}</span>${codes}<span class="sep">|</span><span class="place">${esc(place)}</span></div>${right}</div>`;
+  if (st.status !== "ok") return airportHeader(a);
+  const zone = (id, label) => `<button type="button" data-tf-zone="${id}" class="${st.utc === (id === "utc") ? "active" : ""}">${label}</button>`;
+  return airportHeader(a, `<div class="mt-obs">
+      <span id="tf-age" class="mt-age">${esc(tfIssued(st.data.taf))}</span>
+      <div class="tf-seg">${zone("local", "Local")}${zone("utc", "UTC")}</div>
+    </div>`);
 }
 
 function tfBody(st) {
   const t = st.data.taf;
   const now = Date.now();
   let bins = t.bins.filter((b) => st.showPast || b.end > now);
-  let expired = false;
-  if (!bins.length) { bins = t.bins; expired = true; }
+  const expired = !bins.length;
+  if (expired) bins = t.bins;
   return `
     <div class="tf-valid">
-      <div>Valid from <b>${esc(tfDate(t.valid_from))}</b> to <b>${esc(tfDate(t.valid_to))}</b>
-        <span class="muted">· ${esc(tfZoneLabel())}${t.amended ? " · AMENDED" : ""}${t.corrected ? " · CORRECTED" : ""}</span></div>
+      <div>Valid <b>${esc(tfDate(t.valid_from))}</b> to <b>${esc(tfDate(t.valid_to))}</b>
+        <span class="muted">${t.amended ? "· AMENDED" : ""}${t.corrected ? " · CORRECTED" : ""}</span></div>
       <div class="tf-ctl">
-        <button type="button" class="tf-pastbtn" data-tf-past="1">${st.showPast ? "Hide past" : "Show past"}</button>
+        ${expired ? "" : `<button type="button" class="tf-pastbtn" data-tf-past="1">${st.showPast ? "Hide past" : "Show past"}</button>`}
         ${tfStationSelect(st)}
       </div>
     </div>
     ${tfNotice(st)}
-    ${expired ? `<p class="error note">This TAF has expired. Showing it anyway.</p>` : ""}
+    ${expired ? `<p class="error note">This TAF has expired.</p>` : ""}
     ${tfTable(bins, now)}
-    <p class="muted note">Scroll sideways for later hours. Dashed labels mark TEMPO, PROB and BECMG groups (hover for what they mean), with their conditions on an extra line. Click a ceiling to see its clouds.</p>
-    <div class="tf-two">
-      <div class="card"><h2>Original · ${esc(st.station)}</h2><pre class="tf-raw">${esc(t.raw_formatted)}</pre></div>
-      <div class="card tf-more">
-        <h2>More weather</h2>
-        <button type="button" class="tf-btn" data-tf-go="notams" data-tf-view="notams">NOTAMs <small>open</small></button>
-        <button type="button" class="tf-btn" data-tf-go="notams" data-tf-view="sigmet">SIGMET <small>open</small></button>
-        <button type="button" class="tf-btn" data-tf-go="notams" data-tf-view="airmet">AIRMET <small>open</small></button>
-      </div>
-    </div>`;
+    <div class="card"><h2>Original TAF · ${esc(st.station)}</h2><pre class="tf-raw">${esc(t.raw_formatted)}</pre></div>`;
 }
 
 function tfSources() {
-  const st = tafState;
-  const when = st.data && st.data.source && st.data.source.retrieved_at
-    ? ` (retrieved ${new Date(st.data.source.retrieved_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })}Z)`
-    : "";
+  const src = tafState.data && tafState.data.source;
+  const when = src && src.retrieved_at ? `, retrieved ${mtClockStr(Date.parse(src.retrieved_at))}Z` : "";
   return `
     <div class="card sources">
       <h2>Sources</h2>
       <ul>
-        <li><a href="https://aviationweather.gov/data/api/" target="_blank" rel="noopener">NOAA Aviation Weather Center, Data API</a> <span class="muted">— the TAF text${esc(when)}, decoded here from the raw text. Their file of all current TAFs tells us which airports have one.</span></li>
-        <li><a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> <span class="muted">— airport details and coordinates. Distances in the drop-down are straight-line distances from the airport you looked up.</span></li>
-        <li><a href="https://github.com/mourner/suncalc" target="_blank" rel="noopener">SunCalc algorithm</a> <span class="muted">— sunrise and sunset, calculated in your browser for the airport whose TAF is shown.</span></li>
-        <li><span class="muted">Calculated here: flight category (FAA VFR/MVFR/IFR/LIFR limits). Each hour shows the forecast in force at the middle of that hour. A BECMG becomes the main forecast once its period has ended, and shows as an overlay while it is happening. Temperature, wind shear and icing groups in the TAF are not shown.</span></li>
+        <li><a href="https://aviationweather.gov/data/api/" target="_blank" rel="noopener">NOAA Aviation Weather Center, Data API</a> <span class="muted">— TAF${esc(when)}</span></li>
+        <li><a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a> <span class="muted">— airport details, runways and coordinates</span></li>
+        <li><a href="https://github.com/mourner/suncalc" target="_blank" rel="noopener">SunCalc algorithm</a> <span class="muted">— sunrise and sunset</span></li>
       </ul>
-      <p class="disclaimer">Learning and planning aid only. A TAF for a nearby airport is not the forecast for your airfield: distance, coast and terrain all matter. Always read the official TAF, METAR and NOTAMs before flying.</p>
+      <p class="disclaimer">Learning and planning aid only. Wind shear, icing and temperature groups appear only in the original TAF. Always read the official TAF, METAR and NOTAMs before flying.</p>
     </div>`;
 }
 
@@ -346,7 +412,7 @@ function renderTaf() {
 
 // ---------- loading ----------
 function tfRender() {
-  if (typeof activeTab !== "undefined" && activeTab === "taf") renderTaf();
+  if (activeTab === "taf") renderTaf();
 }
 
 // All times from the server are seconds: convert once to milliseconds
@@ -456,13 +522,14 @@ async function tfPick(icao) {
 
 // app.js calls this whenever a new airport has been loaded. The TAF is only fetched while the TAF tab is open.
 function tafAirportChanged() {
-  const origin = typeof currentIcao === "function" ? currentIcao() : null;
+  const origin = currentIcao();
+  tfClosePop();
   tafState = {
     origin, station: null, status: origin ? "idle" : "unavailable", error: null, data: null, fetchedAt: 0,
     nearby: [], nearError: null, originHasTaf: false, picked: false, seq: tafState.seq + 1,
     utc: tafState.utc, showPast: tafState.showPast, renderedHour: 0,
   };
-  if (origin && typeof activeTab !== "undefined" && activeTab === "taf") tfBegin(origin, false, false);
+  if (origin && activeTab === "taf") tfBegin(origin, false, false);
   else tfRender();
 }
 
@@ -474,31 +541,25 @@ function tafShown() {
 }
 
 function tafTick() {
-  if (typeof activeTab === "undefined" || activeTab !== "taf" || tafState.status !== "ok") return;
+  if (activeTab !== "taf" || tafState.status !== "ok") return;
   if (Math.floor(Date.now() / 3600000) !== tafState.renderedHour) renderTaf();     // a new hour: "now" moves along
+  else $("#tf-age").textContent = tfIssued(tafState.data.taf);
   if (Date.now() - tafState.fetchedAt > 10 * 60000) tfBegin(tafState.origin, true, true);
 }
 setInterval(tafTick, 60000);
 
 document.addEventListener("click", (e) => {
-  const cell = e.target.closest("[data-tf-bin]");
-  if (cell) { tfOpenCeil(Number(cell.dataset.tfBin)); return; }
+  const cell = e.target.closest("[data-tf-pop]");
+  if (cell) { tfOpenPop(cell.dataset.tfPop, Number(cell.dataset.tfBin)); return; }
   const mtab = e.target.closest("[data-tf-mtab]");
-  if (mtab) { tfSel = Number(mtab.dataset.tfMtab) || 0; tfRenderModal(); return; }
-  if (e.target.closest("[data-tf-close]") || e.target.classList.contains("tf-modal")) { tfCloseModal(); return; }
+  if (mtab) { tfPop.sel = Number(mtab.dataset.tfMtab); tfRenderPop(); return; }
+  if (e.target.closest("[data-tf-close]") || e.target.id === "taf-dialog") { tfClosePop(); return; }      // the dialog itself: its backdrop
   const zone = e.target.closest("[data-tf-zone]");
   if (zone) { tafState.utc = zone.dataset.tfZone === "utc"; renderTaf(); return; }
   if (e.target.closest("[data-tf-past]")) { tafState.showPast = !tafState.showPast; renderTaf(); return; }
-  if (e.target.closest("[data-tf-retry]") && tafState.origin) { tfBegin(tafState.origin, true, false); return; }
-  const go = e.target.closest("[data-tf-go]");
-  if (go) {
-    if (go.dataset.tfView && typeof notamSetView === "function") notamSetView(go.dataset.tfView);
-    if (typeof navTo === "function") navTo(go.dataset.tfGo);
-  }
+  if (e.target.closest("[data-tf-retry]") && tafState.origin) tfBegin(tafState.origin, true, false);
 });
 document.addEventListener("change", (e) => {
   if (e.target.id === "tf-station") tfPick(e.target.value);
 });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") tfCloseModal();
-});
+document.getElementById("taf-dialog").addEventListener("close", tfPopClosed);     // also after Escape

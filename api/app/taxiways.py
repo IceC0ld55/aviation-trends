@@ -59,23 +59,27 @@ NATO = {
 def fetch_overpass(south, west, north, east):
     """Ask the Overpass API for all taxiway/taxilane/apron/runway lines in a bounding box.
  
-    Returns the raw list of OSM "elements". Raises RuntimeError if every server fails.
+    Returns the raw list of OSM "elements".
     """
     # Overpass has its own query language. Reading it:
     #   [out:json][timeout:40]   -> answer as JSON, give up after 40 s
     #   way["aeroway"~"^(...)$"](bbox) -> every "way" whose aeroway tag matches one of the four values
     #   out geom;                -> include the coordinates of each way
-    query = (
+    return run_overpass(
         "[out:json][timeout:40];("
         f'way["aeroway"~"^(taxiway|taxilane|apron|runway)$"]({south},{west},{north},{east});'
         ");out geom;"
     )
+ 
+ 
+def run_overpass(query, timeout=60):
+    """Send a query to Overpass and return its "elements". Raises RuntimeError if every server fails."""
     body = urllib.parse.urlencode({"data": query}).encode()   # form-encode, then to bytes (makes it a POST)
     last_err = None
     for url in OVERPASS_URLS:             # try each mirror in turn
         try:
             req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))["elements"]
         except Exception as e:  # try the next mirror
             last_err = e
@@ -573,29 +577,33 @@ def _context(code, refresh):
  
     now = int(time.time())                    # current time in seconds
     elements, fetched_at = None, now
-    # Use the cache only if: it exists, no refresh was asked for, and it is younger than the TTL.
-    if cached and not refresh and now - cached["fetched_at"] < CACHE_TTL_S:
+    stale = None                              # an old copy, for when the download fails
+    if cached:
         try:
             payload = json.loads(cached["payload"])
             # Ignore caches written by an older data format (see CACHE_VERSION).
             if isinstance(payload, dict) and payload.get("v") == CACHE_VERSION:
-                elements = payload["elements"]
-                fetched_at = cached["fetched_at"]
+                stale = payload["elements"]
+                # Use the cache directly only if no refresh was asked for and it is younger than the TTL.
+                if not refresh and now - cached["fetched_at"] < CACHE_TTL_S:
+                    elements, fetched_at = stale, cached["fetched_at"]
         except ValueError:                    # corrupt JSON: fall through and re-download
             pass
     if elements is None:                      # no usable cache: download and store
         try:
             elements = slim(fetch_overpass(south, west, north, east))
         except Exception as e:
-            raise HTTPException(
-                status_code=502, detail=f"Could not get data from the OpenStreetMap Overpass service: {e}"
-            )
-        fetched_at = now
-        with get_conn() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO osm_cache VALUES (?,?,?)",
-                (ident, fetched_at, json.dumps({"v": CACHE_VERSION, "elements": elements})),
-            )
+            if stale is None:
+                raise HTTPException(
+                    status_code=502, detail=f"Could not get data from the OpenStreetMap Overpass service: {e}"
+                )
+            elements, fetched_at = stale, cached["fetched_at"]     # old taxiways are better than none
+        else:
+            with get_conn() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO osm_cache VALUES (?,?,?)",
+                    (ident, fetched_at, json.dumps({"v": CACHE_VERSION, "elements": elements})),
+                )
     return {
         "ident": ident, "runways": runways, "elements": elements,
         "fetched_at": fetched_at, "lats": lats, "lons": lons,

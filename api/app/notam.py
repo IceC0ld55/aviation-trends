@@ -1,31 +1,32 @@
-"""NOTAMs via the ICAO API Data Service (it relays the FAA's DINS feed), decoded for the NOTAM tab.
+"""NOTAMs for UK aerodromes, from the pre-flight information bulletin (PIB) that NATS publishes as one XML file.
 
-Needs a free ICAO API key (100 free calls, then paid booster packs). The key stays on the server:
-set ICAO_API_KEY in the environment, or paste it into the NOTAM tab (saved in data/icao_api_key.txt).
-Results are cached in SQLite for three hours, so page visits and restarts do not use up calls.
+The file is downloaded every three hours and kept in the data folder, so restarts do not download it again.
 """
-import json
+import asyncio
+import logging
+import math
 import os
 import re
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 
 from .db import get_conn
-from .taf import parse_time
 
 router = APIRouter()
+log = logging.getLogger("uvicorn.error")
 
-ICAO_URL = "https://applications.icao.int/dataservices/api/notams-realtime-list"
+PIB_URL = "https://pibs.nats.co.uk/operational/pibs/PIB.xml"
 USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
-KEY_FILE = Path(os.environ.get("DB_PATH", "/data/aviation.db")).parent / "icao_api_key.txt"
-NOTAM_TTL_S = 3 * 3600
+PIB_FILE = Path(os.environ.get("DB_PATH", "/data/aviation.db")).parent / "uk_pib.xml"
+REFRESH_S = 3 * 3600
+RETRY_S = 600                 # after a failed download
+MAX_BYTES = 30_000_000
+NEAR_NM = 10                  # airspace warnings are listed when their area comes this close to the aerodrome
 
 # Q-code subjects (2nd and 3rd letters) and conditions (4th and 5th letters), common ones only
 SUBJECTS = {
@@ -73,6 +74,8 @@ SUBJECTS = {
     "WL": "Ascent of free balloon", "WM": "Missile, gun or rocket firing",
     "WP": "Parachute jumping, paragliding or hang gliding", "WS": "Burning or blowing gas",
     "WT": "Mass movement of aircraft", "WV": "Formation flight", "WZ": "Model flying",
+    "WO": "Lasers or searchlights", "WU": "Unmanned aircraft", "WY": "Aerial survey", "GW": "GNSS (GPS) signal",
+    "FI": "Aircraft de-icing", "RO": "Overflying restriction",
     "OA": "Aeronautical information service", "OB": "Obstacle", "OL": "Obstacle lights",
 }
 CONDITIONS = {
@@ -91,38 +94,54 @@ CONDITIONS = {
     "LI": "closed to IFR operations", "LN": "closed to night operations", "LP": "prohibited",
     "LR": "aircraft restricted to runways and taxiways", "LS": "subject to interruption", "LT": "limited",
     "LV": "closed to VFR operations", "LW": "will take place", "LX": "operating, caution advised",
-}
-GROUPS = {
-    "M": ("movement", "Runways and movement area"), "F": ("services", "Aerodrome and services"),
-    "L": ("lighting", "Lighting"), "N": ("navaids", "Navigation aids"), "I": ("navaids", "Navigation aids"),
-    "C": ("comms", "Communications and ATS"), "S": ("comms", "Communications and ATS"),
-    "P": ("procedures", "Procedures"), "A": ("airspace", "Airspace and warnings"),
-    "R": ("airspace", "Airspace and warnings"), "W": ("airspace", "Airspace and warnings"),
-    "O": ("other", "Obstacles and other"),
+    "TT": "AIP change coming into force",
 }
 CLOSED = {"LC", "AU", "AW", "LP"}
 UNSERVICEABLE = {"AS", "AC", "CT", "LD"}
 LIMITED = {"LT", "LR", "LI", "LV", "LN", "LH", "LS", "LX", "AM", "AP", "AR", "AL", "CP", "HX", "AN", "AD", "LF", "LB"}
 ACTIVITY = {"CA", "LW"}
 WORK = {"HW", "HG"}
-INFO = {"CC", "CD", "CN", "CH", "CF", "CG", "CL", "CM", "CO", "CR", "CS", "AF", "AG", "AH", "AK", "AO", "AX", "HV", "LA", "LE"}
-TRAFFIC = {"I": "IFR", "V": "VFR", "K": "checklist"}
-PURPOSE = {"N": "immediate attention", "B": "pre-flight briefing", "O": "flight operations", "M": "miscellaneous", "K": "checklist"}
-SCOPE = {"A": "aerodrome", "E": "en-route", "W": "navigation warning", "K": "checklist"}
+INFO = {"CC", "CE", "CD", "CN", "CH", "CF", "CG", "CL", "CM", "CO", "CR", "CS", "AF", "AG", "AH", "AK", "AO", "AX", "HV", "LA", "LE", "TT"}
 SEV_RANK = {"closed": 0, "unserviceable": 1, "limited": 2, "activity": 3, "work": 4, "info": 5}
 
 
-def to_epoch(v):
-    if isinstance(v, (int, float)):
-        return int(v)
-    if isinstance(v, str):
-        s = v.strip()
-        if re.fullmatch(r"\d{9,11}", s):
-            return int(s)
-        return parse_time(s)
-    return None
+
+# ---------- download ----------
+def file_age():
+    try:
+        return time.time() - PIB_FILE.stat().st_mtime
+    except OSError:
+        return math.inf
 
 
+def download():
+    req = urllib.request.Request(PIB_URL, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        body = resp.read(MAX_BYTES + 1)
+    if len(body) > MAX_BYTES:
+        raise ValueError("the file is unexpectedly large")
+    if ET.fromstring(body).find("FIRSection/ADSection") is None:      # never replace a good file with an error page
+        raise ValueError("the file has no aerodrome sections")
+    tmp = PIB_FILE.with_suffix(".tmp")
+    tmp.write_bytes(body)
+    tmp.replace(PIB_FILE)
+
+
+async def refresh_loop():
+    """Runs for as long as the API does. main.py starts it."""
+    while True:
+        wait = REFRESH_S - file_age()
+        if wait <= 0:
+            try:
+                await asyncio.to_thread(download)
+                wait = REFRESH_S
+            except Exception as e:
+                log.warning("UK NOTAM download failed: %s", e)
+                wait = RETRY_S
+        await asyncio.sleep(wait)
+
+
+# ---------- decoding ----------
 def dt10(s):
     """YYMMDDHHMM (UTC) to epoch seconds."""
     m = re.match(r"(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})", (s or "").strip())
@@ -137,99 +156,6 @@ def dt10(s):
 
 def clean_lines(s):
     return "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in (s or "").splitlines() if ln.strip())
-
-
-def split_fields(text):
-    """The ICAO fields Q) A) B) C) D) E) F) G), found in that order."""
-    marks = []
-    pos = 0
-    for f in "QABCDEFG":
-        m = re.compile(r"(?:^|\s)" + f + r"\)\s*").search(text, pos)
-        if m:
-            marks.append((f, m.start(), m.end()))
-            pos = m.end()
-    out = {}
-    for i, (f, _, e) in enumerate(marks):
-        end = marks[i + 1][1] if i + 1 < len(marks) else len(text)
-        out[f] = text[e:end].strip()
-    return out
-
-
-def parse_q(q):
-    parts = [p.strip() for p in q.split("/")]
-    d = {"fir": None, "qcode": None, "traffic": None, "purpose": None, "scope": None,
-         "lower_fl": None, "upper_fl": None, "lat": None, "lon": None, "radius_nm": None}
-    if len(parts) >= 2:
-        d["fir"], d["qcode"] = parts[0] or None, (parts[1].upper() or None)
-    if len(parts) >= 3 and parts[2]:
-        d["traffic"] = " and ".join(TRAFFIC.get(c, c) for c in parts[2])
-    if len(parts) >= 4 and parts[3]:
-        d["purpose"] = ", ".join(PURPOSE.get(c, c) for c in parts[3])
-    if len(parts) >= 5 and parts[4]:
-        d["scope"] = " and ".join(SCOPE.get(c, c) for c in parts[4])
-    if len(parts) >= 6 and parts[5].isdigit():
-        d["lower_fl"] = int(parts[5])
-    if len(parts) >= 7 and parts[6].isdigit():
-        d["upper_fl"] = int(parts[6])
-    if len(parts) >= 8:
-        m = re.match(r"(\d{2})(\d{2})([NS])(\d{3})(\d{2})([EW])(\d{3})?", parts[7])
-        if m:
-            d["lat"] = (int(m.group(1)) + int(m.group(2)) / 60) * (1 if m.group(3) == "N" else -1)
-            d["lon"] = (int(m.group(4)) + int(m.group(5)) / 60) * (1 if m.group(6) == "E" else -1)
-            d["radius_nm"] = int(m.group(7)) if m.group(7) else None
-            d["lat"], d["lon"] = round(d["lat"], 4), round(d["lon"], 4)
-    return d
-
-
-def blank():
-    return {
-        "id": None, "type": None, "replaces": None, "location": None, "fir": None, "qcode": None,
-        "traffic": None, "purpose": None, "scope": None, "lower_fl": None, "upper_fl": None,
-        "lat": None, "lon": None, "radius_nm": None, "from": None, "to": None, "permanent": False,
-        "estimated": False, "schedule": None, "text": "", "lower_text": None, "upper_text": None,
-    }
-
-
-def parse_icao(raw):
-    body = raw.replace("\r", "").strip()
-    if body.startswith("(") and body.endswith(")"):
-        body = body[1:-1].strip()
-    m = re.match(r"([A-Z]\d{4}/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{4}/\d{2}))?", body)
-    if not m:
-        return None
-    f = split_fields(body[m.end():])
-    if "Q" not in f and "A" not in f:
-        return None
-    n = blank()
-    n["id"] = m.group(1)
-    n["type"] = {"N": "NEW", "R": "REPLACE", "C": "CANCEL"}[m.group(2)]
-    n["replaces"] = m.group(3)
-    n.update(parse_q(f.get("Q", "")))
-    n["location"] = f["A"].split()[0] if f.get("A") else None
-    n["from"] = dt10(f.get("B"))
-    c = (f.get("C") or "").strip().upper()
-    n["permanent"] = c.startswith("PERM")
-    n["estimated"] = c.endswith("EST")
-    n["to"] = None if n["permanent"] else dt10(c)
-    n["schedule"] = clean_lines(f.get("D", "")) or None
-    n["text"] = clean_lines(f.get("E", ""))
-    n["lower_text"] = (f.get("F") or "").strip() or None
-    n["upper_text"] = (f.get("G") or "").strip() or None
-    return n
-
-
-def parse_faa(raw):
-    """US domestic format, e.g.  !JFK 12/045 JFK RWY 13L/31R CLSD 2612010600-2612051800EST"""
-    m = re.match(r"!?\s*([A-Z0-9]{3,4})\s+(\d{2}/\d{3})\s+(.*?)\s+(\d{10})-(\d{10}|PERM)(EST)?\s*$", raw.strip(), re.S)
-    if not m:
-        return None
-    n = blank()
-    n["location"], n["id"], n["text"] = m.group(1), m.group(2), clean_lines(m.group(3))
-    n["from"] = dt10(m.group(4))
-    n["permanent"] = m.group(5) == "PERM"
-    n["to"] = None if n["permanent"] else dt10(m.group(5))
-    n["estimated"] = bool(m.group(6))
-    return n
 
 
 def classify(qcode, text):
@@ -261,171 +187,104 @@ def classify(qcode, text):
     return "info"
 
 
-def normalise(item):
-    raw = (item.get("all") or item.get("message") or "").strip()
-    if not raw:
+def coordinates(s):
+    m = re.fullmatch(r"(\d{2})(\d{2})([NS])(\d{3})(\d{2})([EW])", (s or "").strip())
+    if not m:
         return None
-    n = parse_icao(raw) or parse_faa(raw)
-    if n is None:
-        n = blank()
-        n["text"] = clean_lines(raw)
-    n["id"] = n["id"] or item.get("id")
-    n["location"] = n["location"] or item.get("location")
-    if not n["qcode"] and isinstance(item.get("Qcode"), str) and item["Qcode"].strip():
-        n["qcode"] = item["Qcode"].strip().upper()
-    if n["from"] is None:
-        n["from"] = to_epoch(item.get("startdate"))
-    if n["to"] is None and not n["permanent"]:
-        ed = to_epoch(item.get("enddate"))
-        if ed and n["from"] and ed - n["from"] > 40 * 365 * 86400:
-            n["permanent"] = True                     # the provider marks PERM as start + 100 years
-        else:
-            n["to"] = ed
-    n["published"] = to_epoch(item.get("Created")) or n["from"]
-    crit = item.get("criticality")
-    n["criticality"] = crit if isinstance(crit, (int, float)) else None
-
-    q = n["qcode"] or ""
-    subj = SUBJECTS.get(q[1:3]) if len(q) == 5 and q[0] == "Q" else None
-    cond = CONDITIONS.get(q[3:5]) if len(q) == 5 and q[0] == "Q" else None
-    if n["type"] == "CANCEL":
-        n["title"] = f"Cancels {n['replaces'] or 'an earlier NOTAM'}"
-        n["severity"] = "info"
-    else:
-        n["title"] = f"{subj} — {cond}" if subj and cond else subj or item.get("Subject") or item.get("Area") or "NOTAM"
-        n["severity"] = classify(q, n["text"])
-    grp = GROUPS.get(q[1], ("other", "Other")) if len(q) == 5 and q[0] == "Q" else ("other", "Other")
-    n["group"], n["group_label"] = grp
-    n["raw"] = raw
-    return n
+    lat = (int(m.group(1)) + int(m.group(2)) / 60) * (1 if m.group(3) == "N" else -1)
+    lon = (int(m.group(4)) + int(m.group(5)) / 60) * (1 if m.group(6) == "E" else -1)
+    return lat, lon
 
 
-class KeyIn(BaseModel):
-    key: str
+def distance_nm(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (*a, *b))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 3440.065 * math.asin(math.sqrt(h))
 
 
-def get_key():
-    k = os.environ.get("ICAO_API_KEY", "").strip()
-    if k:
-        return k
+def convert(el):
+    """One <Notam> element. area is (position, radius in NM) and stays on the server."""
+    def text(path):
+        return (el.findtext(path) or "").strip()
+
+    subject, condition = SUBJECTS.get(text("QLine/Code23")), CONDITIONS.get(text("QLine/Code45"))
+    title = f"{subject}: {condition}" if subject and condition else subject or "Notice"
+    body = clean_lines(text("ItemE"))
+    end = text("EndValidity")
+    radius = text("Radius")
+    return {
+        "id": f"{text('Series')}{text('Number').zfill(4)}/{text('Year')}",
+        "title": title,
+        "severity": classify(f"Q{text('QLine/Code23')}{text('QLine/Code45')}", body),
+        "text": body,
+        "from": dt10(text("StartValidity")),
+        "to": dt10(end),
+        "permanent": end == "PERM",
+        "estimated": text("Estimation") == "EST",
+        "schedule": clean_lines(text("ItemD")) or None,
+        "lower": text("ItemF") or None,
+        "upper": text("ItemG") or None,
+        "area": (coordinates(text("Coordinates")), int(radius) if radius.isdigit() else None),
+    }
+
+
+_parsed = {"mtime": None, "data": None}
+
+
+def bulletin():
+    """The decoded file, or None before the first download. It is only decoded again after it has changed."""
     try:
-        return KEY_FILE.read_text().strip()
+        mtime = PIB_FILE.stat().st_mtime
     except OSError:
-        return ""
-
-
-def ensure(conn):
-    conn.execute("CREATE TABLE IF NOT EXISTS notam_cache (icao TEXT PRIMARY KEY, fetched_at INTEGER, payload TEXT)")
-    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-
-
-def call_count(conn):
-    row = conn.execute("SELECT value FROM meta WHERE key = 'icao_calls'").fetchone()
-    return int(row["value"]) if row else 0
-
-
-@router.get("/api/notam-key")
-def key_status():
-    env = os.environ.get("ICAO_API_KEY", "").strip()
-    source = "environment" if env else None
-    if not env:
-        try:
-            source = "file" if KEY_FILE.read_text().strip() else None
-        except OSError:
-            source = None
-    with get_conn() as conn:
-        ensure(conn)
-        calls = call_count(conn)
-    return {"set": bool(source), "source": source, "calls_used": calls}
-
-
-@router.post("/api/notam-key")
-def save_key(body: KeyIn):
-    key = body.key.strip()
-    if not re.fullmatch(r"[A-Za-z0-9._\-]{8,200}", key):
-        raise HTTPException(status_code=400, detail="That does not look like an API key (letters, digits, - _ . only).")
-    KEY_FILE.write_text(key + "\n")
-    try:
-        os.chmod(KEY_FILE, 0o600)
-    except OSError:
-        pass
-    return {"set": True}
-
-
-@router.delete("/api/notam-key")
-def delete_key():
-    try:
-        KEY_FILE.unlink()
-    except OSError:
-        pass
-    return {"set": bool(os.environ.get("ICAO_API_KEY", "").strip())}
+        return None
+    if _parsed["mtime"] != mtime:
+        root = ET.parse(PIB_FILE).getroot()
+        aerodromes = {}
+        for ad in root.iterfind("FIRSection/ADSection"):
+            aerodromes[ad.findtext("Code")] = {
+                "notams": [convert(n) for n in ad.iterfind("NotamList/Notam")],
+                # The first item only repeats the location
+                "snowtam": [i.text.strip() for m in ad.iterfind("Snowtam/TAMMessage")
+                            for i in m.findall("TAMItemList/TAMItem")[1:] if i.text],
+            }
+        warnings = {n["id"]: n for n in map(convert, root.iterfind("FIRSection/Warnings/NotamList/Notam"))}
+        _parsed["data"] = {"issued": root.findtext("AreaPIBHeader/Issued"), "aerodromes": aerodromes, "warnings": list(warnings.values())}
+        _parsed["mtime"] = mtime
+    return _parsed["data"]
 
 
 @router.get("/api/notams/{icao}")
-def get_notams(icao: str, refresh: bool = False):
+def get_notams(icao: str):
     code = icao.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{4}", code):
-        raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EDDM.")
+        raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EGLL.")
+    data = bulletin()
+    if data is None:
+        raise HTTPException(status_code=503, detail="The UK NOTAM file has not been downloaded yet. Try again in a few minutes.")
     with get_conn() as conn:
-        ensure(conn)
-        row = conn.execute("SELECT fetched_at, payload FROM notam_cache WHERE icao = ?", (code,)).fetchone()
-        calls = call_count(conn)
-    if row and not refresh and time.time() - row["fetched_at"] < NOTAM_TTL_S:
-        data = json.loads(row["payload"])
-        data["cached"] = True
-        data["calls_used"] = calls
-        return data
-    key = get_key()
-    if not key:
-        return {"needs_key": True, "icao": code, "notams": [], "calls_used": calls}
+        row = conn.execute("SELECT latitude_deg, longitude_deg FROM airports WHERE icao_code = ? OR ident = ? LIMIT 1", (code, code)).fetchone()
+    here = (row["latitude_deg"], row["longitude_deg"]) if row and row["latitude_deg"] is not None else None
 
-    url = ICAO_URL + "?" + urllib.parse.urlencode({"api_key": key, "format": "json", "criticality": "", "locations": code})
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=40) as resp:
-            body = resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 429):
-            raise HTTPException(status_code=502, detail=f"The ICAO API refused the request (HTTP {e.code}). Check the API key and its remaining free calls.")
-        raise HTTPException(status_code=502, detail=f"The ICAO API answered HTTP {e.code}.")
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Could not reach the ICAO API: {e}")
-    try:
-        parsed = json.loads(body)
-    except ValueError:
-        raise HTTPException(status_code=502, detail=f"The ICAO API did not return JSON: {body.strip()[:160]}")
+    now = time.time()
 
-    items = parsed if isinstance(parsed, list) else None
-    if items is None and isinstance(parsed, dict):
-        lists = [v for v in parsed.values() if isinstance(v, list)]
-        if lists:
-            items = lists[0]
-        elif parsed:
-            raise HTTPException(status_code=502, detail=f"The ICAO API said: {str(parsed)[:160]}")
-    items = [i for i in (items or []) if isinstance(i, dict)]
+    def listed(notams):
+        live = [n for n in notams if n["permanent"] or n["to"] is None or n["to"] > now]
+        live.sort(key=lambda n: ((n["from"] or 0) > now, SEV_RANK[n["severity"]], n["from"] or 0))
+        return [{k: v for k, v in n.items() if k != "area"} for n in live]
 
-    notams = []
-    for it in items:
-        try:
-            n = normalise(it)
-        except Exception:
-            n = None
-        if n:
-            notams.append(n)
-    notams.sort(key=lambda n: (SEV_RANK.get(n["severity"], 9), n["from"] or 0))
+    def near(n):
+        centre, radius = n["area"]
+        return centre and radius is not None and radius < 999 and distance_nm(here, centre) <= radius + NEAR_NM
 
-    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    with get_conn() as conn:
-        ensure(conn)
-        calls = call_count(conn) + 1
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('icao_calls', ?)", (str(calls),))
-    data = {
-        "icao": code, "fetched_at": now_iso, "cached": False, "count": len(notams), "notams": notams,
-        "calls_used": calls,
-        "source": {"name": "ICAO API Data Service (FAA DINS feed)", "url": "https://icao.int/safety/iStars/Pages/Get-NOTAM-Data.aspx"},
-        "sample": [{k: (v if len(str(v)) < 400 else str(v)[:400]) for k, v in it.items()} for it in items[:2]],
+    ad = data["aerodromes"].get(code)
+    own = {n["id"] for n in ad["notams"]} if ad else set()
+    return {
+        "icao": code,
+        "covered": ad is not None,
+        "issued": data["issued"],
+        "stale": file_age() > 2 * REFRESH_S,
+        "notams": listed(ad["notams"]) if ad else [],
+        "nearby": listed([n for n in data["warnings"] if n["id"] not in own and near(n)]) if here else [],
+        "near_nm": NEAR_NM,
+        "snowtam": ad["snowtam"] if ad else [],
     }
-    with get_conn() as conn:
-        ensure(conn)
-        conn.execute("INSERT OR REPLACE INTO notam_cache VALUES (?,?,?)", (code, int(time.time()), json.dumps(data)))
-    return data

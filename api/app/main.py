@@ -7,6 +7,7 @@ This file creates the FastAPI app, defines the two core endpoints
 Mental model: the browser calls a URL -> FastAPI finds the function decorated
 with that URL -> the function returns a dict -> FastAPI turns it into JSON.
 """
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -17,10 +18,12 @@ from fastapi import FastAPI, HTTPException   # HTTPException = send an error lik
 from timezonefinder import TimezoneFinder    # coordinates -> time zone name
  
 from .db import get_conn, init_db
+from .firs import find_fir
+from .notam import refresh_loop
  
 # Hand-curated extra data (FIR names etc.) that OurAirports does not provide.
 # Path(__file__).parent = the folder this file is in; we read the JSON next to it.
-# The result is a dict like {"EDDM": {"fir": "EDMM", "fir_name": "..."}, ...}.
+# The result is a dict like {"RJAW": {"fir": "RJJJ", "fir_name": "..."}, ...}.
 EXTRA = json.loads((Path(__file__).parent / "airport_extra.json").read_text(encoding="utf-8"))
  
 # The (slow to load) time zone finder is created lazily: None until first needed.
@@ -31,10 +34,12 @@ _tf = None
 async def lifespan(app: FastAPI):
     """Runs code at app startup (before `yield`) and shutdown (after `yield`).
  
-    Here we only need startup: make sure the database tables exist.
+    Startup makes sure the database tables exist and starts the three-hourly UK NOTAM download.
     """
     init_db()
+    notam_task = asyncio.create_task(refresh_loop())
     yield
+    notam_task.cancel()
  
  
 # Create the application. `title` shows up in the auto-generated docs
@@ -140,12 +145,12 @@ def get_airport(code: str):
     a["elevation_m"] = ft_to_m(a["elevation_ft"])
     a["country_name"] = country["name"] if country else None
     a["timezone"] = tz_for(a["latitude_deg"], a["longitude_deg"])
-    # FIR (flight information region) from the hand-made JSON file.
-    # .get(ident, {}) -> empty dict if this airport is not in the file.
+    # FIR (flight information region) from its outline; the hand-made file covers the few remote islands outside them all.
+    fir = find_fir(a["latitude_deg"], a["longitude_deg"]) or {}
     extra = EXTRA.get(a["ident"], {})
-    a["fir"] = extra.get("fir")
-    a["fir_name"] = extra.get("fir_name")
- 
+    a["fir"] = extra.get("fir") or fir.get("code")
+    a["fir_name"] = extra.get("fir_name") or fir.get("name")
+
     # Data provenance: tells the front end where each piece of info came from.
     sources = [
         {
@@ -161,16 +166,16 @@ def get_airport(code: str):
             "retrieved_at": None,
         },
     ]
-    if a["fir"]:                        # only list the manual file if it contributed data
+    if a["fir"]:
         sources.append(
             {
-                "name": "Hand-curated file (airport_extra.json)",
-                "url": None,
-                "used_for": "FIR",
+                "name": "VATSIM VAT-Spy Data Project and Wikipedia",
+                "url": "https://github.com/vatsimnetwork/vatspy-data-project",
+                "used_for": "FIR outlines and names (CC BY-SA 4.0), not official boundaries",
                 "retrieved_at": None,
             }
         )
- 
+
     # The returned dict is converted to JSON automatically by FastAPI.
     return {
         "airport": a,
@@ -213,3 +218,12 @@ from .weatheralerts import router as alerts_router  # noqa: E402
 
 app.include_router(notam_router)
 app.include_router(alerts_router)
+
+
+from .circuit import router as circuit_router  # noqa: E402
+
+app.include_router(circuit_router)
+
+from .firs import router as fir_router  # noqa: E402
+
+app.include_router(fir_router)
