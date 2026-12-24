@@ -144,43 +144,69 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .apt-pop .apt-sub { color: #5b6b7a; }
 .apt-pop button { margin-top: 0.4rem; background: #0b6bcb; color: #fff; border: none; border-radius: 6px; padding: 0.3rem 0.7rem; cursor: pointer; }
 
-/* ---------- Map tab: airspace toggle, legend panel, markers, popup ---------- */
-.air-btn { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; background: #fff; color: #4a5560; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); text-decoration: none; }
-.air-btn:hover { background: #f1f1f1; }
-.air-btn.on { background: #0b6bcb; color: #fff; }
-.air-btn.on:hover { background: #0a5cb0; }
-.air-btn svg { display: block; }
+/* ---------- Map tab: buttons on the map (SIGMET, airspace and its filter strip, legend) ---------- */
+.map-btn, .air-tile, .map-legend-btn { display: flex; align-items: center; justify-content: center; padding: 0; border: none; cursor: pointer; font: 700 13px system-ui, sans-serif; }
+.map-btn { width: 30px; height: 30px; background: #fff; color: #4a5560; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
+.map-btn:hover { background: #f1f1f1; }
+.map-btn.on { background: #0b6bcb; color: #fff; }
+.map-btn.on:hover { background: #0a5cb0; }
+.map-btn:focus-visible, .air-tile:focus-visible, .map-legend-btn:focus-visible { outline: 2px solid #0b6bcb; outline-offset: 1px; }
+.map-legend-btn { padding: 0.25rem 0.6rem; background: #fff; color: #1b2733; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); font-size: 12px; }
+.map-legend-btn:hover { background: #f1f1f1; }
+.bigmap:fullscreen .map-legend-btn { display: none; }   /* the legend is outside the fullscreen map */
 
-.air-panel { position: absolute; top: 0; right: 0; bottom: 28px; width: min(310px, 82%); z-index: 1000; display: flex; flex-direction: column; background: rgba(24,36,48,0.96); color: var(--text); border-left: 1px solid var(--line); box-shadow: -4px 0 14px rgba(0,0,0,0.35); transform: translateX(105%); transition: transform 0.25s ease; font: 13px/1.4 system-ui, sans-serif; }
-.air-panel.open { transform: translateX(0); }
-.air-head { display: flex; align-items: center; justify-content: space-between; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--line); }
-.air-x { background: none; border: none; color: var(--muted); font-size: 1.4rem; line-height: 1; cursor: pointer; }
-.air-x:hover { color: var(--text); }
-.air-body { overflow-y: auto; padding: 0.4rem 0.8rem 0.8rem; flex: 1; }
-.air-body h4 { margin: 0.8rem 0 0.25rem; font-size: 0.72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-.air-note { color: var(--muted); font-size: 0.78rem; margin: 0.7rem 0 0; }
-.lg-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.3rem 0; }
-.lg-row b { width: 1rem; text-align: center; }
-.lg-t { color: var(--text); }
-.lg-sw { flex: none; width: 22px; height: 14px; border-radius: 3px; border: 2px solid; }
-.lg-none { background: transparent; border: 2px dashed #6b7c8c; }
-.lg-badge { flex: none; width: 36px; display: flex; justify-content: center; }
-.lg-badge .asp-badge { width: auto; height: 20px; min-width: 22px; padding: 0 5px; }
-.lg-badge .asp-ico { width: 22px; padding: 0; }
+/* One square per airspace class: pale when off, solid when on. --c is the class colour. */
+.air-ctl { position: relative; }
+.air-strip { display: grid; width: 30px; margin-top: 4px; border-radius: 4px; overflow: hidden; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
+.air-tile { width: 30px; height: 30px; background: color-mix(in srgb, var(--c) 14%, #fff); color: color-mix(in srgb, var(--c) 60%, #fff); }
+.air-tile:hover { background: color-mix(in srgb, var(--c) 32%, #fff); }
+.air-tile.on { background: var(--c); color: #fff; }
+.air-tile.on:hover { background: color-mix(in srgb, var(--c) 85%, #000); }
+.air-tile:focus-visible { outline-offset: -3px; }
+@media (max-height: 660px) {   /* short screens: three across, beside the tower button */
+  .air-strip { position: absolute; top: 0; left: 34px; margin: 0; width: 90px; grid-template-columns: repeat(3, 30px); }
+}
 
+.map-note { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 800; width: max-content; max-width: calc(100% - 120px); padding: 0.3rem 0.8rem; border-radius: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); font: 12.5px/1.5 system-ui, sans-serif; text-align: center; pointer-events: none; }
+
+/* ---------- Map tab: special-area badges ---------- */
 .asp-wrap { background: none; border: none; }
 .asp-badge { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 20px; border-radius: 6px; border: 2px solid #fff; color: #fff; font: 700 10px system-ui, sans-serif; letter-spacing: 0.03em; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
 .asp-badge.asp-ico { border-radius: 50%; }
 .asp-badge svg { display: block; }
 
-.asp-pop { font: 13px/1.4 system-ui, sans-serif; color: #1b2733; min-width: 260px; }
-.asp-ph { font-weight: 700; margin-bottom: 0.3rem; }
-.asp-scroll { max-height: 260px; overflow-y: auto; }
-.asp-pop table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.asp-pop td { padding: 0.3rem 0.4rem; border-bottom: 1px solid #e1e6eb; color: #1b2733; vertical-align: top; }
-.asp-chip { display: inline-block; min-width: 24px; padding: 1px 5px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 11px; text-align: center; }
-.asp-sub { color: #5b6b7a; font-size: 11.5px; }
-.asp-lim { white-space: nowrap; text-align: right; }
+/* ---------- Map tab: "everything at this point" popup ---------- */
+.map-pop .leaflet-popup-content-wrapper, .map-pop .leaflet-popup-tip { background: var(--panel); color: var(--text); }
+.map-pop .leaflet-popup-content-wrapper { border: 1px solid var(--line); border-radius: 10px; padding: 0; overflow: hidden; }
+.map-pop .leaflet-popup-content { margin: 0; font: 13px/1.4 system-ui, sans-serif; }
+.map-pop a.leaflet-popup-close-button { top: 3px; right: 4px; color: var(--muted); }
+.map-pop a.leaflet-popup-close-button:hover { color: var(--text); }
+.mp-scroll { max-height: min(340px, 45vh); overflow-y: auto; }
+.mp-scroll h4 { margin: 0; padding: 0.55rem 2rem 0.35rem 0.8rem; font-size: 0.72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.mp-scroll h4 span { opacity: 0.7; }
+.mp-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0.15rem 0.65rem; align-items: start; padding: 0.55rem 0.8rem; border-top: 1px solid var(--line); }
+.mp-chip { display: flex; align-items: center; justify-content: center; height: 28px; border-radius: 6px; background: var(--c); color: #fff; font-weight: 700; font-size: 11px; }
+.mp-main > b { overflow-wrap: anywhere; }
+.mp-sub { color: var(--muted); font-size: 12px; }
+.mp-freq { font-size: 12px; }
+.mp-tag { display: inline-block; margin: 0.15rem 0.3rem 0 0; padding: 0 0.4rem; border: 1px solid var(--amber); border-radius: 4px; color: var(--amber); font-size: 11px; }
+.mp-lim { display: grid; text-align: center; font-size: 12px; font-weight: 600; white-space: nowrap; }   /* top over base, as printed on charts */
+.mp-lim span:first-child { border-bottom: 1px solid var(--muted); padding-bottom: 1px; }
+.mp-lim span:last-child { padding-top: 1px; }
+.mp-row details { grid-column: 1 / -1; font-size: 12px; }
+.mp-row summary { color: var(--accent); cursor: pointer; }
+.mp-row pre { margin: 0.3rem 0 0; white-space: pre-wrap; font: 11.5px/1.45 ui-monospace, Consolas, monospace; }
+
+/* ---------- Map tab: legend card below the map ---------- */
+.map-legend { margin-top: 1.25rem; }
+.map-legend h3 { margin: 0 0 0.4rem; font-size: 0.9rem; }
+.lg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1.25rem 2rem; font-size: 0.85rem; }
+.lg-row { display: flex; align-items: center; gap: 0.6rem; margin: 0.35rem 0; }
+.lg-badge { flex: none; width: 42px; display: flex; justify-content: center; }
+.lg-badge .asp-badge { width: auto; height: 20px; min-width: 22px; padding: 0 5px; }
+.lg-badge .asp-ico { width: 22px; padding: 0; }
+.lg-chip { min-width: 22px; padding: 2px 5px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 11px; text-align: center; }
+.lg-badge > svg { padding: 2px; box-sizing: content-box; background: #fff; border-radius: 4px; }   /* waypoint symbols are drawn for a light map */
 
 /* ---------- Header: brand + settings cog ---------- */
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--text); text-decoration: none; font-size: 1.2rem; font-weight: 700; letter-spacing: 0.02em; }
@@ -203,19 +229,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .set-actions button, .set-table button { background: none; border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; padding: 0.3rem 0.8rem; cursor: pointer; }
 .set-actions button:hover, .set-table button:hover { background: rgba(76,194,255,0.1); }
 .set-table { margin-top: 0.4rem; }
-
-/* ---------- Map tab: airspace dropdown (classes, special areas, waypoints) ---------- */
-.air-ctl { position: relative; }
-.air-menu { display: none; margin-top: 4px; width: 172px; padding: 0.4rem 0.55rem 0.5rem; background: #fff; color: #1b2733; border-radius: 6px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); font: 12.5px/1.3 system-ui, sans-serif; }
-.air-menu.open { display: block; }
-.am-title { font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #5b6b7a; margin-bottom: 0.2rem; }
-.am-row { display: flex; align-items: center; gap: 0.45rem; padding: 0.18rem 0; cursor: pointer; color: #1b2733; }
-.am-row input { margin: 0; }
-.am-row b { width: 0.9rem; }
-.am-row .lg-sw { width: 18px; height: 12px; }
-.am-sym { display: inline-flex; width: 18px; justify-content: center; }
-.am-sym .asp-badge { height: 15px; min-width: 18px; padding: 0 3px; border-width: 1px; font-size: 9px; border-radius: 4px; }
-.am-sep { height: 1px; background: #e1e6eb; margin: 0.3rem 0; }
 
 /* ---------- Map tab: waypoint markers ---------- */
 .wp-wrap { background: none; border: none; }

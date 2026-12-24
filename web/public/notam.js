@@ -23,6 +23,7 @@ const NF_HAZ = {
   DS: { label: "Duststorm", color: "#c9a04b", code: "DS" },
   SS: { label: "Sandstorm", color: "#c9a04b", code: "SS" },
   RDOACT: { label: "Radioactive cloud", color: "#d6b400", code: "RAD" },
+  MTW: { label: "Mountain wave", color: "#5f8f3a", code: "MTW" },
   MTN: { label: "Mountain obscuration", color: "#78909c", code: "MTN" },
   IFR: { label: "IFR conditions", color: "#2f7de1", code: "IFR" },
   OTHER: { label: "Other hazard", color: "#6c7a89", code: "?" },

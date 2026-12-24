@@ -62,6 +62,8 @@ def norm_hazard(h):
         return "SS"
     if "RDO" in s:
         return "RDOACT"
+    if "MTW" in s:                                # mountain wave; MTN below is mountain obscuration
+        return "MTW"
     if "MTN" in s:
         return "MTN"
     if "IFR" in s:
