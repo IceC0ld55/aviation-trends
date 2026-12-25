@@ -1,23 +1,19 @@
 """METAR from the NOAA Aviation Weather Center Data API, decoded for the METAR tab.
 
-Source: https://aviationweather.gov/data/api/ (free, no key). Results are cached for two minutes.
+Source: https://aviationweather.gov/data/api/ (free, no key). Results are stored, see wxstore.py.
 """
-import json
 import re
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
 
+from .common import awc_header, fetch_awc
+from .wxstore import stored
+
 router = APIRouter()
 
-AWC_URL = "https://aviationweather.gov/api/data/metar"
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
-CACHE_TTL_S = 120
-_cache = {}
+RECENT_S = 120                # a stored answer younger than this counts as current
+HOURS = 24
 
 KT_PER_MPS = 1.943844
 KT_PER_KMH = 0.539957
@@ -39,6 +35,7 @@ CAT_ORDER = ["VFR", "MVFR", "IFR", "LIFR"]
 
 
 def decode_wx(tok):
+    """A weather group in words: "-SHRA" -> "Light rain showers". None if it is not a weather group."""
     m = WX_RE.match(tok)
     if not m:
         return None
@@ -64,12 +61,14 @@ def decode_wx(tok):
 
 
 def _temp(s):
+    """"M05" -> -5, "12" -> 12, "//" -> None."""
     if not s or s == "//":
         return None
     return -int(s[1:]) if s.startswith("M") else int(s)
 
 
 def parse_metar(raw):
+    """Split a raw METAR into its parts. Anything that is not in the report stays None or empty."""
     toks = raw.replace("=", " ").split()
     r = {
         "raw": raw.strip(), "type": None, "icao": None, "day": None, "hour": None, "minute": None,
@@ -237,6 +236,7 @@ def infer_epoch(day, hour, minute):
 
 
 def convert(item):
+    """One report from the service: our own decoding, with the service's values where ours has gaps."""
     raw = (item.get("rawOb") or "").strip()
     if not raw:
         return None
@@ -260,34 +260,9 @@ def convert(item):
     return rep
 
 
-@router.get("/api/metar/{code}")
-def get_metar(code: str, hours: int = 24):
-    icao = code.strip().upper()
-    if not re.fullmatch(r"[A-Z0-9]{4}", icao):
-        raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EDDM.")
-    hours = max(1, min(hours, 48))
-    key = (icao, hours)
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < CACHE_TTL_S:
-        return hit[1]
-
-    url = AWC_URL + "?" + urllib.parse.urlencode({"ids": icao, "format": "json", "hours": hours})
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"aviationweather.gov answered HTTP {e.code}.")
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Could not reach aviationweather.gov: {e}")
-
-    try:
-        items = json.loads(body) if body.strip() else []      # an empty answer (HTTP 204) means no reports
-    except ValueError:
-        raise HTTPException(status_code=502, detail="aviationweather.gov returned something that is not JSON.")
-    if not isinstance(items, list):
-        items = []
-
+def load(icao, hours):
+    """Download and decode the METARs of the last hours, newest first."""
+    items = fetch_awc("metar", {"ids": icao, "hours": hours})
     reports = []
     for item in items:
         try:
@@ -297,19 +272,20 @@ def get_metar(code: str, hours: int = 24):
         if rep:
             reports.append(rep)
     reports.sort(key=lambda x: x["obs_epoch"], reverse=True)
+    return {**awc_header(icao, items), "reports": reports}
 
-    first = items[0] if items and isinstance(items[0], dict) else {}
-    data = {
-        "station": {"icao": icao, "name": first.get("name"), "lat": first.get("lat"),
-                    "lon": first.get("lon"), "elev_m": first.get("elev")},
-        "reports": reports,
-        "source": {
-            "name": "NOAA Aviation Weather Center, Data API",
-            "url": "https://aviationweather.gov/data/api/",
-            "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        },
-    }
-    if len(_cache) > 200:
-        _cache.clear()
-    _cache[key] = (time.time(), data)
-    return data
+
+def job(icao, hours=HOURS):
+    """The key in the store and the function that downloads it."""
+    return f"metar:{icao}:{hours}", lambda: load(icao, hours)
+
+
+@router.get("/api/metar/{code}")
+def get_metar(code: str, hours: int = HOURS, fresh: bool = False):
+    """The METARs of the last hours, newest first. An outdated answer comes at once; fresh waits for the newest."""
+    icao = code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{4}", icao):
+        raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EDDM.")
+    hours = max(1, min(hours, 48))
+    data, _, outdated = stored(*job(icao, hours), RECENT_S, wait=fresh)
+    return {**data, "outdated": outdated}

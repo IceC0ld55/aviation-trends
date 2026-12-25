@@ -11,7 +11,7 @@
 <body>
   <header>
     <a id="brand" class="brand" href="/airport" title="Airport">
-      <svg class="brand-ico" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 4c1.1 0 1.8 1.2 1.8 2.6V12l9.2 5.6v2.4l-9.2-2.6v5.3l2.8 2v2.2L16 26l-4.6 1v-2.2l2.8-2v-5.3L5 20v-2.4l9.2-5.6V6.6C14.2 5.2 14.9 4 16 4z"/></svg>
+      <svg class="brand-ico" data-sketch="icons/logo" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 4c1.1 0 1.8 1.2 1.8 2.6V12l9.2 5.6v2.4l-9.2-2.6v5.3l2.8 2v2.2L16 26l-4.6 1v-2.2l2.8-2v-5.3L5 20v-2.4l9.2-5.6V6.6C14.2 5.2 14.9 4 16 4z"/></svg>
       <span id="brand-text">Aviation</span>
     </a>
 
@@ -47,12 +47,12 @@
 
     <div class="hdr-right">
       <form id="airport-form" role="search" autocomplete="off">
-        <svg class="hs-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
-        <input id="airport-code" type="text" placeholder="Search airport (ICAO / IATA)" maxlength="8" spellcheck="false" autocapitalize="characters" enterkeyhint="search" aria-label="Search airport">
+        <svg class="hs-ico" data-sketch="icons/search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        <input id="airport-code" type="text" placeholder="Airport or registration" maxlength="10" spellcheck="false" autocapitalize="characters" enterkeyhint="search" aria-label="Search for an airport or an aircraft registration">
       </form>
       <button id="settings-btn" class="cog" type="button" title="Settings" aria-label="Settings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
-    </button>
+        <svg data-sketch="icons/settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
+      </button>
     </div>
   </header>
 
@@ -68,31 +68,38 @@
       </div>
       <div id="airport-result"></div>
     </section>
-    <section id="tab-saved" class="tab" hidden><div class="card"><p class="soon">Saved airports are coming soon.</p></div></section>
+    <section id="tab-saved" class="tab" hidden><span class="page-pic" data-sketch="pictures/saved"></span><div id="saved-root"></div></section>
 
     <section id="tab-metar" class="tab" hidden><div id="metar-root"></div></section>
     <section id="tab-taf" class="tab" hidden><div id="taf-root"></div></section>
 
-    <section id="tab-radar" class="tab" hidden><div class="card"><p class="soon">Radar is coming soon.</p></div></section>
-    <section id="tab-history" class="tab" hidden><div class="card"><p class="soon">Radar history is coming soon.</p></div></section>
-    <section id="tab-aircraft" class="tab" hidden><div class="card"><p class="soon">Aircraft information is coming soon.</p></div></section>
+    <section id="tab-radar" class="tab" hidden><div class="card"><span class="page-pic" data-sketch="pictures/radar"></span><p class="soon">Radar is coming soon.</p></div></section>
+    <section id="tab-history" class="tab" hidden><div class="card"><span class="page-pic" data-sketch="pictures/history"></span><p class="soon">Radar history is coming soon.</p></div></section>
+    <section id="tab-aircraft" class="tab" hidden><div id="aircraft-root"></div></section>
 
     <section id="tab-settings" class="tab" hidden><div id="settings-root"></div></section>
   </main>
 
   <dialog id="diagram-dialog" class="diagram" aria-label="Runway diagram"></dialog>
   <dialog id="notam-dialog" class="tf-pop nf-pop" aria-label="NOTAMs"></dialog>
+  <dialog id="flight-dialog" class="tf-pop fl-pop" aria-label="Flight in progress"></dialog>
   <dialog id="taf-dialog" class="tf-pop" aria-label="Forecast detail"></dialog>
 
   <script src="/vendor/leaflet.js"></script>
   <script src="/config.js"></script>
+  <script src="/common.js"></script>
+  <script src="/sketches.js"></script>
   <script src="/metar.js"></script>
   <script src="/taf.js"></script>
   <script src="/notam.js"></script>
   <script src="/map.js"></script>
   <script src="/world.js"></script>
+  <script src="/saved.js"></script>
+  <script src="/airport-panel.js"></script>
   <script src="/airport.js"></script>
   <script src="/diagram.js"></script>
+  <script src="/aircraft-shapes.js"></script>
+  <script src="/aircraft.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

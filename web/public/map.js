@@ -1,5 +1,5 @@
 // Map tab: airports, controlled airspace, waypoints and SIGMETs on one full-height map.
-// Loaded after notam.js and before app.js. It only defines things: helpers from app.js ($, esc, current, baseTiles, ...)
+// Loaded after notam.js and before app.js. It only defines things: helpers from app.js (current, baseTiles, ...)
 // and notam.js (nfNow, nfT) are used inside functions, which run once every file has loaded.
 
 // ---------- State ----------
@@ -29,9 +29,7 @@ function boundsQuery(pad = 0) {
 async function fetchLatest(kind, url) {
   if (mapRequests[kind]) mapRequests[kind].abort();
   mapRequests[kind] = new AbortController();
-  const res = await fetch(url, { signal: mapRequests[kind].signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  return getJson(url, { signal: mapRequests[kind].signal });
 }
 
 // Keeps labels from covering each other: returns claim(box), which is true if the space was still free
@@ -132,6 +130,7 @@ function mapButton(cls, title, html, parent) {
   return btn;
 }
 
+// Show a map button as on or off
 function setPressed(btn, on) {
   btn.classList.toggle("on", on);
   btn.setAttribute("aria-pressed", String(on));
@@ -173,6 +172,7 @@ async function loadBigAirports() {
   }
 }
 
+// Airport markers. Where they would overlap, the bigger airport wins
 function drawBigAirports() {
   mapLayers.airports.clearLayers();
   const claim = labelSpace(3);
@@ -182,17 +182,13 @@ function drawBigAirports() {
     const w = label.length * 8 + 18, h = tier === "large" ? 24 : 21;
     const pt = bigMap.latLngToContainerPoint([ap.lat, ap.lon]);
     if (!claim({ x: pt.x - w / 2, y: pt.y - h / 2, w, h })) return;   // would overlap a bigger airport: shown when you zoom in
-    const code = ap.icao || ap.ident;
-    const place = [ap.city, ap.country].filter(Boolean).join(", ");
-    const popup = `<div class="apt-pop"><b>${esc(ap.name)}</b><br>${esc([ap.iata, ap.icao].filter(Boolean).join(" / "))}<br>
-      <span class="apt-sub">${esc(place)}</span><br>
-      <button type="button" data-open-airport="${esc(code)}">Open airport →</button></div>`;
     L.marker([ap.lat, ap.lon], {
-      icon: L.divIcon({ className: "apt-wrap", html: `<div class="apt apt-${tier}">${esc(label)}</div>`, iconSize: [w, h], iconAnchor: [w / 2, h / 2] }),
+      icon: L.divIcon({ className: "apt-wrap", html: `<div class="apt apt-${tier}" data-ident="${esc(ap.ident)}">${esc(label)}</div>`, iconSize: [w, h], iconAnchor: [w / 2, h / 2] }),
       zIndexOffset: tier === "large" ? 300 : tier === "medium" ? 200 : 100,
       title: ap.name,
-    }).bindPopup(popup).addTo(mapLayers.airports);
+    }).on("click", () => openPanel(ap)).addTo(mapLayers.airports);
   });
+  markSelected();
 }
 
 // ---------- Airspace: classes, special areas and symbols (data: openAIP, CC BY-NC 4.0) ----------
@@ -215,6 +211,8 @@ const AIR_ICONS = {
   glider: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M2 11.2L11 10.4V6Q12 3 13 6V10.4L22 11.2V12.4L13 12V17.5L15.5 19V20L12 19.2L8.5 20V19L11 17.5V12L2 12.4Z"/></svg>',
   kite: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M12 2l6 7-6 9-6-9z"/><path d="M12 18c0 2.2-2 2.2-2 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
+// name: a key of AIR_ICONS, which is also the name of a hand-drawn file that can replace it
+const airIcon = (name) => sketch(`icons/${name}`, AIR_ICONS[name]);
 const AIR_TOWER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><rect x="11.2" y="0.8" width="1.6" height="3.6" rx="0.4"/><path d="M6.2 5H17.8L19.6 8.6H4.4Z"/><rect x="4.4" y="9" width="15.2" height="3.4" rx="0.8"/><path d="M9.6 12.8H14.4L15.4 21.6H8.6Z"/><rect x="5.5" y="21.2" width="13" height="2.2" rx="0.6"/></svg>';
 
 // Special-use areas, by OpenAIP type code (colours avoid the class colours above)
@@ -257,25 +255,22 @@ function wpSymbol(kind, compulsory) {
   }
   return `${open}<rect x="3" y="3" width="10" height="10" fill="#fff" stroke="${WP_NAV}" stroke-width="1.8"/><circle cx="8" cy="8" r="1.4" fill="${WP_NAV}"/></svg>`;
 }
+// The symbol for a navaid type (OpenAIP number)
 const navClass = (sub) => (sub === 2 ? "ndb" : sub >= 3 && sub <= 8 ? "vor" : "dme");
 
 // ---------- Airspace filter: the strip of squares under the tower button ----------
 const AIRFILTER_KEY = "aviation.airfilter.v1";                  // remembered in this browser
 const airFilter = { classes: { A: true, B: true, C: true, D: true, E: true, F: true, G: false }, special: true, waypoints: true };
-try {
-  const saved = JSON.parse(localStorage.getItem(AIRFILTER_KEY) || "{}");
-  Object.assign(airFilter.classes, saved.classes || {});
-  if ("special" in saved) airFilter.special = !!saved.special;
-  if ("waypoints" in saved) airFilter.waypoints = !!saved.waypoints;
-} catch (e) { /* use defaults */ }
+const savedFilter = loadStored(AIRFILTER_KEY, {});
+Object.assign(airFilter.classes, savedFilter.classes);
+if ("special" in savedFilter) airFilter.special = !!savedFilter.special;
+if ("waypoints" in savedFilter) airFilter.waypoints = !!savedFilter.waypoints;
 
-function saveAirFilter() {
-  try { localStorage.setItem(AIRFILTER_KEY, JSON.stringify(airFilter)); } catch (e) { /* private mode */ }
-}
 
+// The tower button and its filter strip
 function addAirspaceControl() {
   const wrap = L.DomUtil.create("div", "air-ctl");
-  airBtn = mapButton("map-btn", "Controlled airspace", AIR_TOWER, wrap);
+  airBtn = mapButton("map-btn", "Controlled airspace", sketch("icons/airspace", AIR_TOWER), wrap);
   setPressed(airBtn, false);
   airBtn.addEventListener("click", () => setAirspace(!airOn));
 
@@ -288,16 +283,16 @@ function addAirspaceControl() {
     btn.addEventListener("click", () => {
       toggle();
       setPressed(btn, isOn());
-      saveAirFilter();
+      saveStored(AIRFILTER_KEY, airFilter);
     });
   };
   Object.entries(AIR_CLASS).forEach(([k, c]) => tile(`Class ${k}: ${c.vfr}`, k, c.color,
     () => airFilter.classes[k],
     () => { airFilter.classes[k] = !airFilter.classes[k]; drawAirspace(); }));
-  tile("Special areas: restricted, danger, gliding, ATZ, RMZ, ...", AIR_SPECIAL_ICON, "#d32f2f",
+  tile("Special areas: restricted, danger, gliding, ATZ, RMZ, ...", sketch("icons/special", AIR_SPECIAL_ICON), "#d32f2f",
     () => airFilter.special,
     () => { airFilter.special = !airFilter.special; drawAirspace(); });
-  tile("Waypoints: VFR reporting points and navaids", AIR_WAYPOINT_ICON, WP_RPP,
+  tile("Waypoints: VFR reporting points and navaids", sketch("icons/waypoints", AIR_WAYPOINT_ICON), WP_RPP,
     () => airFilter.waypoints,
     () => { airFilter.waypoints = !airFilter.waypoints; loadWaypoints(); });
 
@@ -335,10 +330,11 @@ function setAirspace(on) {
 function updateAirMinZoom() {
   const width = bigMap.getSize().x;
   const lat = bigMap.getCenter().lat;
-  const z = Math.log2((156543.03 * Math.cos((lat * Math.PI) / 180) * width) / (airspaceKm() * 1000));
+  const z = Math.log2((156543.03 * Math.cos(lat * RAD) * width) / (airspaceKm() * 1000));
   bigMap.setMinZoom(Math.max(Math.ceil(z * 4) / 4, 3));   // zooms in automatically if currently further out
 }
 
+// Airspaces for the visible area
 async function loadAirspace() {
   if (!bigMap || !airOn) return;
   try {
@@ -374,12 +370,14 @@ function airStyle(a) {
   return { color: c.color, weight: c.w, opacity: 0.9, dashArray: c.dash, fillColor: c.color, fillOpacity: c.fill };
 }
 
+// The marker in the middle of a special area
 function airBadgeHtml(sp) {
   return sp.icon
-    ? `<div class="asp-badge asp-ico" style="background:${sp.color}">${AIR_ICONS[sp.icon]}</div>`
+    ? `<div class="asp-badge asp-ico" style="background:${sp.color}">${airIcon(sp.icon)}</div>`
     : `<div class="asp-badge" style="background:${sp.color}">${esc(sp.badge)}</div>`;
 }
 
+// Airspaces that pass the filter, with their badges
 function drawAirspace() {
   if (!bigMap || !airOn) return;
   mapLayers.airspace.clearLayers();
@@ -427,6 +425,7 @@ async function loadWaypoints() {
   }
 }
 
+// Pop-up text of a reporting point or navaid
 function waypointPopup(w) {
   const elev = w.elevation_m != null ? `Elevation ${esc(Math.round(w.elevation_m))} m` : "";
   if (w.kind !== "nav") {
@@ -438,6 +437,7 @@ function waypointPopup(w) {
   return `<div class="apt-pop"><b>${title}</b><br>${type}<br><span class="apt-sub">${[range, elev].filter(Boolean).join(" · ")}</span></div>`;
 }
 
+// Reporting points and navaids, with a label where there is room
 function drawWaypoints() {
   mapLayers.waypoints.clearLayers();
   if (!airOn || !airFilter.waypoints) return;
@@ -466,7 +466,7 @@ function drawWaypoints() {
 }
 
 // ---------- SIGMETs (data: NOAA Aviation Weather Center) ----------
-const SIG_REFRESH_MS = 300000;                                  // the server caches them for 5 minutes too
+const SIG_REFRESH_MS = 300000;                                  // the server asks the weather service at most this often
 const SIG_ICON = '<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><g fill="none" stroke="#f5a300" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="9" r="3.6" fill="#f5b81f"/><path d="M9 1.8v1.6M1.8 9h1.6M3.9 3.9l1.1 1.1M14.1 3.9L13 5M3.9 14.1L5 13"/></g><path d="M9.5 21a3.7 3.7 0 0 1-.4-7.4 5 5 0 0 1 9.5.6A3.5 3.5 0 0 1 18.5 21z" fill="currentColor" stroke="#fff" stroke-width="1"/></svg>';
 const SIG_LEGEND = ["CONV", "TURB", "ICE", "MTW", "VA", "TC", "DS", "RDOACT"];
 const SIG_QUALIFIER = { SEV: "Severe", EMBD: "Embedded", OBSC: "Obscured", FRQ: "Frequent", SQL: "Squall line", ISOL: "Isolated", OCNL: "Occasional", HVY: "Heavy" };
@@ -486,36 +486,41 @@ const SIG_HAZ = {
   OTHER: { label: "Other hazard", color: "#6c7a89", code: "?" },
 };
 
+// An altitude of a SIGMET in words
 function sigAlt(ft, top) {
   if (ft == null || ft === "") return top ? "unlimited" : "surface";
   const n = Number(ft);
   if (!Number.isFinite(n)) return String(ft);
   if (n <= 0) return "surface";
-  return n >= 18000 ? `FL${mtPad(Math.round(n / 100), 3)}` : `${mtNum(Math.round(n))} ft`;
+  return n >= 18000 ? `FL${pad(Math.round(n / 100), 3)}` : `${fmtNum(n)} ft`;
 }
+// The direction in which a SIGMET moves
 function sigDir(d) {
   if (d == null || d === "") return "";
-  return typeof d === "number" ? `${mtPad(d, 3)}°` : String(d);
+  return typeof d === "number" ? `${pad(d, 3)}°` : String(d);
 }
 
+// Name and colour of the hazard
 const sigHazard = (i) => SIG_HAZ[i.hazard] || SIG_HAZ.OTHER;
 const sigActive = () => sigItems.filter((i) => !(i.to && nfNow() >= i.to));
 
+// The SIGMET button
 function addSigmetControl() {
-  sigBtn = mapButton("map-btn", "SIGMET areas (significant weather)", SIG_ICON);
+  sigBtn = mapButton("map-btn", "SIGMET areas (significant weather)", sketch("icons/sigmet", SIG_ICON));
   setPressed(sigBtn, false);
   sigBtn.addEventListener("click", () => setSigmets(!sigOn));
   addMapControl(sigBtn, "topleft");
 }
 
+// Switch the SIGMETs on or off
 function setSigmets(on) {
   sigOn = on;
   setPressed(sigBtn, on);
   clearInterval(sigTimer);
   if (on) {
     setMapNote("sigmet", "Loading SIGMETs…");
-    loadSigmets();
-    sigTimer = setInterval(loadSigmets, SIG_REFRESH_MS);
+    loadSigmets(false);
+    sigTimer = setInterval(() => loadSigmets(true), SIG_REFRESH_MS);
   } else {
     sigItems = [];
     mapLayers.sigmet.clearLayers();
@@ -524,17 +529,21 @@ function setSigmets(on) {
   }
 }
 
-async function loadSigmets() {
+// Get the SIGMETs and make their outlines ready for drawing. The server answers at once with its stored list;
+// if that is outdated, a second request (fresh) waits for the newest
+async function loadSigmets(fresh) {
   const c = bigMap.getCenter();                                 // the API lists worldwide SIGMETs, nearest first
   try {
-    const body = await fetchLatest("sigmet", `/api/sigmet?lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}`);
+    const body = await fetchLatest("sigmet", `/api/sigmet?lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}${fresh ? "&fresh=true" : ""}`);
     if (!sigOn) return;
     const errors = body.errors || [];
     if (errors.length && !body.items.length) throw new Error("the weather service did not answer");
     sigItems = body.items.map((i) => ({ ...i, shapes: sigmetShapes(i.coords || []) }));
     sigItems.incomplete = errors.length > 0 || body.total > body.items.length;
+    sigItems.fetchedAt = body.fetched_at;
     drawSigmets();
     updateSigmetNote();
+    if (body.outdated && !fresh) loadSigmets(true);
   } catch (e) {
     if (e.name === "AbortError" || !sigOn) return;
     // Never leave old areas on screen looking current
@@ -558,6 +567,7 @@ function sigmetShapes(coords) {
   return shift ? [line, line.map(([lat, lon]) => [lat, lon + shift])] : [line];
 }
 
+// Areas in force are solid, upcoming ones dashed
 function drawSigmets() {
   mapLayers.sigmet.clearLayers();
   sigActive().forEach((i) => {
@@ -575,6 +585,7 @@ function drawSigmets() {
   });
 }
 
+// The line at the top of the map: how many there are
 function updateSigmetNote() {
   const active = sigActive();
   const view = bigMap.getBounds();
@@ -584,6 +595,7 @@ function updateSigmetNote() {
     `SIGMETs: ${inView || "none"} in view, ${active.length} worldwide`,
     noArea ? `${noArea} without a published area` : "",
     sigItems.incomplete ? "list incomplete" : "",
+    sigItems.fetchedAt ? `as of ${mtClockStr(sigItems.fetchedAt * 1000)}Z` : "",
   ].filter(Boolean).join(" · "));
 }
 
@@ -604,6 +616,7 @@ function ptInGeom(pt, g) {
   return polys.some((poly) => ptInRing(pt, poly[0]) && !poly.slice(1).some((hole) => ptInRing(pt, hole)));
 }
 
+// A click on the map lists everything at that point
 function onMapClick(e) {
   const { lat, lng } = e.latlng;
   const sigmets = sigActive().filter((i) => i.shapes.some((s) => s.length >= 3 && ptInRing([lat, lng], s)));
@@ -614,6 +627,7 @@ function onMapClick(e) {
   if (sigmets.length || airspaces.length || fir) openMapPopup(e.latlng, sigmets, airspaces, fir);
 }
 
+// The pop-up with a section for each kind of area
 function openMapPopup(latlng, sigmets, airspaces, fir = null) {
   const section = (title, items, row) => (items.length
     ? `<h4>${title} <span>${items.length}</span></h4>${items.map(row).join("")}` : "");
@@ -623,11 +637,12 @@ function openMapPopup(latlng, sigmets, airspaces, fir = null) {
     .openOn(bigMap);
 }
 
+// One airspace in the pop-up
 function airspaceRow(a) {
   const sp = airKind(a);
   const cls = AIR_CLASS[a.class];
   const color = (sp || cls).color;
-  const chip = sp ? (sp.icon ? AIR_ICONS[sp.icon] : esc(sp.badge)) : esc(a.class);
+  const chip = sp ? (sp.icon ? airIcon(sp.icon) : esc(sp.badge)) : esc(a.class);
   // A special area shows what it is; a class A-G airspace shows its type and what it means for VFR
   const type = a.type_name === "Other" ? "" : a.type_name;
   const sub = (sp ? [sp.label] : [type, cls.vfr]).filter(Boolean).map(esc).join(" · ");
@@ -642,6 +657,7 @@ function airspaceRow(a) {
     </div>`;
 }
 
+// One SIGMET in the pop-up
 function sigmetRow(i) {
   const hz = sigHazard(i);
   const upcoming = i.from && nfNow() < i.from;

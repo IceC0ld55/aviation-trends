@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from .airspace import fetch_geojson
+from .common import AIRPORT_EXTRA
 from .db import get_conn
 from .taxiways import CACHE_TTL_S, CACHE_VERSION, _prepare, _projection, run_overpass
 
@@ -243,7 +244,6 @@ def _approx_axis(rw, airport, oaip, proj):
 @router.get("/api/airports/{code}/circuit")
 def airport_circuit(code: str, noise: bool = True):
     """noise=false answers at once from what is already stored; noise=true may wait for OpenStreetMap."""
-    from .main import EXTRA             # imported here because main.py imports this file
     code = code.strip().upper()
     with get_conn() as conn:
         conn.executescript(SCHEMA)
@@ -274,7 +274,7 @@ def airport_circuit(code: str, noise: bool = True):
     def ll(p):
         return [round(v, 5) for v in unproj(*p)]
 
-    extra = EXTRA.get(code, {})
+    extra = AIRPORT_EXTRA.get(code, {})
     aip = UK_AIP["airports"].get(code, {})
     circuits = []
     for rw, axis in axes:

@@ -7,17 +7,16 @@ import json
 import re
 import sys
 import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 
+from .common import fetch, in_ring
 from .db import get_conn
 
 router = APIRouter()
 
 EXPORT_URL = "https://storage.openaip.net/openaip-system-exports/{cc}_{kind}.geojson"
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
 CLASS_LETTER = {0: "A", 1: "B", 2: "C", 3: "D", 4: "E", 5: "F", 6: "G"}   # 8 = no class assigned
 LIMIT = 800
 WP_LIMIT = 1500
@@ -61,6 +60,7 @@ _ready = False
 
 
 def _ensure(conn):
+    """Create the tables on first use."""
     global _ready
     if not _ready:
         conn.executescript(SCHEMA)
@@ -70,14 +70,14 @@ def _ensure(conn):
 # ---------- Import ----------
 
 def fetch_geojson(cc, kind):
+    """One openAIP export for a country. kind is "asp" (airspace), "apt" (airports), "nav" or "rpp"."""
     url = EXPORT_URL.format(cc=cc, kind=kind)
     print(f"Downloading {url} ...")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return json.loads(fetch(url, timeout=180))
 
 
 def _walk(c):
+    """Every [lon, lat] point of a GeoJSON geometry, however deeply the lists are nested."""
     if c and isinstance(c[0], (int, float)):
         yield c
     else:
@@ -86,12 +86,14 @@ def _walk(c):
 
 
 def _round(c):
+    """The same geometry with 5 decimals (about 1 m), which keeps the database small."""
     if c and isinstance(c[0], (int, float)):
         return [round(c[0], 5), round(c[1], 5)]
     return [_round(x) for x in c]
 
 
 def _num(v):
+    """A number, or None if the value is missing or not a number."""
     try:
         return float(v)
     except (TypeError, ValueError):
@@ -99,6 +101,7 @@ def _num(v):
 
 
 def import_airspace(conn, cc):
+    """Replace the stored airspace of one country. Returns how many were stored."""
     data = fetch_geojson(cc, "asp")      # a missing file raises HTTPError before anything is changed
     rows = []
     for f in data.get("features", []):
@@ -161,15 +164,18 @@ def import_waypoints(conn, cc):
 
 
 def import_country(conn, cc):
+    """Import both kinds of data for a country. Returns (airspaces, waypoints)."""
     return import_airspace(conn, cc), import_waypoints(conn, cc)
 
 
 def _stamp_now(conn):
+    """Remember when the last import was, for the Settings page."""
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('openaip_airspace_imported_at', ?)", (stamp,))
 
 
 def main(argv):
+    """Command line: import the countries given, or Germany and the UK."""
     countries = [a.lower() for a in argv] or ["de", "gb"]
     with get_conn() as conn:
         _ensure(conn)
@@ -183,6 +189,7 @@ def main(argv):
 # ---------- Helpers for the API ----------
 
 def fmt_limit(v, unit, datum):
+    """A vertical limit as printed on charts: GND, 1500 ft AGL, 3500 ft AMSL or FL065."""
     if v is None:
         return None
     v = int(round(v))
@@ -198,6 +205,7 @@ def fmt_limit(v, unit, datum):
 
 
 def fmt_freq(value, unit):
+    """A navaid frequency with its unit."""
     if value is None:
         return None
     try:
@@ -208,12 +216,14 @@ def fmt_freq(value, unit):
 
 
 def to_ft(v, unit):
+    """A vertical limit in feet, for sorting. Flight levels are hundreds of feet."""
     if v is None:
         return 0
     return v * 100 if unit == 6 else v
 
 
 def _ring_centroid(ring):
+    """The centre of gravity of an outline."""
     a = cx = cy = 0.0
     for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
         cross = x0 * y1 - x1 * y0
@@ -226,15 +236,6 @@ def _ring_centroid(ring):
     return cx / (6 * a), cy / (6 * a)
 
 
-def _inside(pt, ring):
-    x, y = pt
-    inside = False
-    for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
-        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
-            inside = not inside
-    return inside
-
-
 def label_point(geom):
     """A point inside the shape for its marker: [lat, lon]."""
     if geom["type"] == "Polygon":
@@ -245,7 +246,7 @@ def label_point(geom):
         return None
     ring = max((p[0] for p in polys), key=len)
     cx, cy = _ring_centroid(ring)
-    if _inside((cx, cy), ring):
+    if in_ring(cx, cy, ring):
         return [round(cy, 5), round(cx, 5)]
     xs = sorted(
         (x1 - x0) * (cy - y0) / (y1 - y0) + x0
@@ -261,6 +262,7 @@ def label_point(geom):
 
 @router.get("/api/map/airspace")
 def map_airspace(south: float, north: float, west: float, east: float):
+    """Airspaces that touch the visible part of the map."""
     with get_conn() as conn:
         _ensure(conn)
         rows = conn.execute(
@@ -302,6 +304,7 @@ def map_airspace(south: float, north: float, west: float, east: float):
 
 @router.get("/api/map/waypoints")
 def map_waypoints(south: float, north: float, west: float, east: float):
+    """Reporting points and navaids in the visible part of the map."""
     with get_conn() as conn:
         _ensure(conn)
         rows = conn.execute(
@@ -327,6 +330,7 @@ def map_waypoints(south: float, north: float, west: float, east: float):
 
 @router.get("/api/airspace/countries")
 def airspace_countries():
+    """The countries imported so far, with the number of airspaces and waypoints."""
     with get_conn() as conn:
         _ensure(conn)
         rows = conn.execute("SELECT country, COUNT(*) AS n FROM airspaces GROUP BY country ORDER BY country").fetchall()
@@ -340,6 +344,7 @@ def airspace_countries():
 
 @router.post("/api/airspace/import/{cc}")
 def airspace_import(cc: str):
+    """Download or refresh one country."""
     cc = cc.strip().lower()
     if not re.fullmatch(r"[a-z]{2}", cc):
         raise HTTPException(status_code=400, detail="Use a two-letter country code, e.g. AT.")
@@ -359,6 +364,7 @@ def airspace_import(cc: str):
 
 @router.delete("/api/airspace/{cc}")
 def airspace_remove(cc: str):
+    """Delete everything stored for one country."""
     cc = cc.strip().upper()
     if not re.fullmatch(r"[A-Z]{2}", cc):
         raise HTTPException(status_code=400, detail="Use a two-letter country code, e.g. AT.")

@@ -1,6 +1,6 @@
 """NOTAMs for UK aerodromes, from the pre-flight information bulletin (PIB) that NATS publishes as one XML file.
 
-The file is downloaded every three hours and kept in the data folder, so restarts do not download it again.
+The file is downloaded at 00:00 UTC and every three hours after that, and kept in the data folder, so restarts do not download it again.
 """
 import asyncio
 import logging
@@ -8,22 +8,21 @@ import math
 import os
 import re
 import time
-import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from .common import KM_PER_NM, distance_km, fetch
 from .db import get_conn
+from .wxstore import SLOT_S, last_slot
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
 
 PIB_URL = "https://pibs.nats.co.uk/operational/pibs/PIB.xml"
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
 PIB_FILE = Path(os.environ.get("DB_PATH", "/data/aviation.db")).parent / "uk_pib.xml"
-REFRESH_S = 3 * 3600
 RETRY_S = 600                 # after a failed download
 MAX_BYTES = 30_000_000
 NEAR_NM = 10                  # airspace warnings are listed when their area comes this close to the aerodrome
@@ -105,9 +104,9 @@ INFO = {"CC", "CE", "CD", "CN", "CH", "CF", "CG", "CL", "CM", "CO", "CR", "CS", 
 SEV_RANK = {"closed": 0, "unserviceable": 1, "limited": 2, "activity": 3, "work": 4, "info": 5}
 
 
-
 # ---------- download ----------
 def file_age():
+    """Age of the downloaded file in seconds; infinite if there is none."""
     try:
         return time.time() - PIB_FILE.stat().st_mtime
     except OSError:
@@ -115,9 +114,8 @@ def file_age():
 
 
 def download():
-    req = urllib.request.Request(PIB_URL, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        body = resp.read(MAX_BYTES + 1)
+    """Fetch the bulletin and replace the old file, but only if the new one looks right."""
+    body = fetch(PIB_URL, timeout=60, max_bytes=MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError("the file is unexpectedly large")
     if ET.fromstring(body).find("FIRSection/ADSection") is None:      # never replace a good file with an error page
@@ -125,20 +123,21 @@ def download():
     tmp = PIB_FILE.with_suffix(".tmp")
     tmp.write_bytes(body)
     tmp.replace(PIB_FILE)
+    bulletin()                                    # decode it now, so that the first visitor does not wait
 
 
 async def refresh_loop():
     """Runs for as long as the API does. main.py starts it."""
     while True:
-        wait = REFRESH_S - file_age()
-        if wait <= 0:
+        failed = False
+        if time.time() - file_age() < last_slot():
             try:
                 await asyncio.to_thread(download)
-                wait = REFRESH_S
             except Exception as e:
                 log.warning("UK NOTAM download failed: %s", e)
-                wait = RETRY_S
-        await asyncio.sleep(wait)
+                failed = True
+        next_slot = last_slot() + SLOT_S - time.time() + 1
+        await asyncio.sleep(min(RETRY_S, next_slot) if failed else next_slot)
 
 
 # ---------- decoding ----------
@@ -155,10 +154,12 @@ def dt10(s):
 
 
 def clean_lines(s):
+    """Text without empty lines and repeated spaces."""
     return "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in (s or "").splitlines() if ln.strip())
 
 
 def classify(qcode, text):
+    """How serious a NOTAM is: from its Q-code if it has a useful one, else from words in the text."""
     q = (qcode or "").upper()
     subj, cond = (q[1:3], q[3:5]) if len(q) == 5 and q[0] == "Q" else ("", "")
     if cond in CLOSED:
@@ -188,18 +189,13 @@ def classify(qcode, text):
 
 
 def coordinates(s):
+    """"5320N00251W" -> (53.33, -2.85), or None."""
     m = re.fullmatch(r"(\d{2})(\d{2})([NS])(\d{3})(\d{2})([EW])", (s or "").strip())
     if not m:
         return None
     lat = (int(m.group(1)) + int(m.group(2)) / 60) * (1 if m.group(3) == "N" else -1)
     lon = (int(m.group(4)) + int(m.group(5)) / 60) * (1 if m.group(6) == "E" else -1)
     return lat, lon
-
-
-def distance_nm(a, b):
-    la1, lo1, la2, lo2 = map(math.radians, (*a, *b))
-    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    return 2 * 3440.065 * math.asin(math.sqrt(h))
 
 
 def convert(el):
@@ -255,6 +251,7 @@ def bulletin():
 
 @router.get("/api/notams/{icao}")
 def get_notams(icao: str):
+    """NOTAMs of one UK aerodrome, and airspace warnings near it."""
     code = icao.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{4}", code):
         raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EGLL.")
@@ -274,7 +271,7 @@ def get_notams(icao: str):
 
     def near(n):
         centre, radius = n["area"]
-        return centre and radius is not None and radius < 999 and distance_nm(here, centre) <= radius + NEAR_NM
+        return centre and radius is not None and radius < 999 and distance_km(here, centre) <= (radius + NEAR_NM) * KM_PER_NM
 
     ad = data["aerodromes"].get(code)
     own = {n["id"] for n in ad["notams"]} if ad else set()
@@ -282,7 +279,7 @@ def get_notams(icao: str):
         "icao": code,
         "covered": ad is not None,
         "issued": data["issued"],
-        "stale": file_age() > 2 * REFRESH_S,
+        "stale": file_age() > 2 * SLOT_S,
         "notams": listed(ad["notams"]) if ad else [],
         "nearby": listed([n for n in data["warnings"] if n["id"] not in own and near(n)]) if here else [],
         "near_nm": NEAR_NM,

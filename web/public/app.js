@@ -1,22 +1,17 @@
-const $ = (sel) => document.querySelector(sel);
+// The page itself: tabs, addresses, settings, search and loading an airport. Loaded last; it starts everything at the bottom.
 
-// Escape text before putting it into HTML (data comes from CSV/OSM, never trust it)
-const esc = (s) =>
-  String(s ?? "—").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-
-const CFG = window.APP_CONFIG || {};
-
-// ---- State ----
+// ---------- State ----------
 let current = null;      // last /api/airports response
 
-// ---- Tabs, URLs and page chrome ----
+// ---------- Tabs, URLs and page chrome ----------
 const AIRPORT_TABS = new Set(["airport", "metar", "taf"]);   // tabs that belong to one airport
-const FIXED_PATHS = { map: "/map", saved: "/saved", radar: "/radar", history: "/radar/history", aircraft: "/aircraft", settings: "/settings" };
+const FIXED_PATHS = { map: "/map", saved: "/saved", radar: "/radar", history: "/radar/history", settings: "/settings" };
 const TAB_TITLES = { map: "Map", airport: "Airport", metar: "METAR", taf: "TAF", radar: "Radar", history: "Radar history", aircraft: "Aircraft", saved: "Saved airports", settings: "Settings" };
 let activeTab = "airport";
 const DEFAULT_AIRPORT = "EDDM";   // opened when an airport page has nothing loaded yet
 let loadSeq = 0;         // lets a newer airport lookup win over an older one still in flight
 
+// ICAO code of the airport on screen, or the ident if it has none
 const currentIcao = () => (current ? current.airport.icao_code || current.airport.ident : null);
 
 // The title card at the top of the airport pages: name, codes and place, with optional controls on the right
@@ -24,24 +19,29 @@ function airportTitle(a) {
   const codes = [a.icao_code || a.ident, a.iata_code].filter(Boolean)
     .map((c) => `<span class="sep">|</span><span class="code">${esc(c)}</span>`).join("");
   const place = [a.municipality, a.iso_region].filter(Boolean).join(", ");
-  return `<span class="airport-name">${esc(a.name)}</span>${codes}<span class="place"><span class="sep">|</span>${esc(place)}</span>`;
+  return `<span class="airport-name">${esc(a.name)}</span>${codes}<span class="place"><span class="sep">|</span>${esc(place)}</span>${starButton(a)}`;
 }
+// The same as a card, for the METAR and TAF tabs
 const airportHeader = (a, right = "") => `<div class="card ap-head"><div class="ap-title">${airportTitle(a)}</div>${right}</div>`;
 
+// Is this the airport on screen?
 function hasCode(code) {
   if (!current) return false;
   const a = current.airport;
   return [a.icao_code, a.ident, a.iata_code].filter(Boolean).some((c) => c.toUpperCase() === code.toUpperCase());
 }
 
+// The address of a tab, for example /metar/EGLL
 function pathFor(tab) {
   if (AIRPORT_TABS.has(tab)) {
     const c = currentIcao();
     return c ? `/${tab}/${encodeURIComponent(c)}` : `/${tab}`;
   }
+  if (tab === "aircraft") return aircraft ? `/aircraft/${encodeURIComponent(aircraft.registration)}` : "/aircraft";
   return FIXED_PATHS[tab] || "/map";
 }
 
+// The opposite: which tab, and which airport or aircraft, an address asks for
 function parsePath(pathname) {
   const seg = pathname.split("/").filter(Boolean).map((x) => {
     try { return decodeURIComponent(x); } catch (e) { return x; }
@@ -49,11 +49,12 @@ function parsePath(pathname) {
   const [a, b] = seg;
   if (!a) return { tab: "airport", code: null };
   if (a === "radar" && b === "history") return { tab: "history", code: null };
-  if (AIRPORT_TABS.has(a)) return { tab: a, code: b ? b.toUpperCase() : null };
+  if (AIRPORT_TABS.has(a) || a === "aircraft") return { tab: a, code: b ? b.toUpperCase() : null };
   if (FIXED_PATHS[a] === `/${a}`) return { tab: a, code: null };
   return { tab: "airport", code: null };
 }
 
+// Change the address bar without loading a page
 function setUrl(path, replace) {
   if (location.pathname === path) return;
   try { history[replace ? "replaceState" : "pushState"](null, "", path); } catch (e) { /* ignore */ }
@@ -61,11 +62,12 @@ function setUrl(path, replace) {
 
 // Favicons: a rounded blue square with a white symbol (the globe is full colour)
 const FAV = {
-  plane: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b6bcb"/><path fill="#fff" d="M16 4c1.1 0 1.8 1.2 1.8 2.6V12l9.2 5.6v2.4l-9.2-2.6v5.3l2.8 2v2.2L16 26l-4.6 1v-2.2l2.8-2v-5.3L5 20v-2.4l9.2-5.6V6.6C14.2 5.2 14.9 4 16 4z"/></svg>',
+  plane: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b6bcb"/><path fill="#fff" d="${PLANE_PATH}"/></svg>`,
   windsock: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b6bcb"/><rect x="6" y="5" width="2.2" height="23" rx="1" fill="#fff"/><path fill="#fff" d="M8.2 7.5L27 10.6V14L8.2 16.6z"/><path fill="#0b6bcb" d="M14 8.5L16 8.8V15.5L14 15.8zM20 9.5L22 9.8V14.7L20 15z"/></svg>',
   globe: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14.5" fill="#2d7fd6" stroke="#fff" stroke-width="1.5"/><path fill="#5cb85c" d="M8 9c3-2.2 6.5-2.4 8-.4 1 1.4-.4 3.2-2.4 3.6-1.8.4-2 2.2-3.6 3C8.2 15.8 5.8 11.4 8 9z"/><path fill="#5cb85c" d="M18.4 17.4c2.8-1 6.2.2 6 3.2-.2 3-2.4 5.6-4.6 5.4-2-.2-2.2-2.6-2.4-4.4-.2-1.8-.2-3.4 1-4.2z"/></svg>',
 };
 
+// The icon in the browser tab
 function setFavicon(kind) {
   let link = document.querySelector('link[rel="icon"]');
   if (!link) {
@@ -73,23 +75,26 @@ function setFavicon(kind) {
     link.rel = "icon";
     document.head.appendChild(link);
   }
-  link.type = "image/svg+xml";
-  link.href = "data:image/svg+xml," + encodeURIComponent(FAV[kind] || FAV.plane);
+  const own = sketchUrl("icons/favicon");            // a hand-drawn one is used on every page
+  link.type = own ? "" : "image/svg+xml";
+  link.href = own || "data:image/svg+xml," + encodeURIComponent(FAV[kind] || FAV.plane);
 }
 
-// Brand text (top left), tab title and favicon follow the current page
+// Brand text (top left), tab title and favicon follow the current page: the airport or the aircraft it shows
 function updateChrome() {
-  const icao = AIRPORT_TABS.has(activeTab) ? currentIcao() : null;
+  const code = AIRPORT_TABS.has(activeTab) ? currentIcao() : activeTab === "aircraft" && aircraft ? aircraft.registration : null;
   const brand = $("#brand-text");
-  if (brand) brand.textContent = icao || "Aviation";
-  document.title = [icao, TAB_TITLES[activeTab]].filter(Boolean).join(" ") + " · Aviation";
+  if (brand) brand.textContent = code || "Aviation";
+  document.title = [code, TAB_TITLES[activeTab]].filter(Boolean).join(" ") + " · Aviation";
   const kind = activeTab === "map" ? "globe"
     : activeTab === "metar" || activeTab === "taf" ? "windsock" : "plane";
   setFavicon(kind);
 }
 
+// Show one tab and hide the others
 function showTab(name) {
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  if (name !== "map" && document.fullscreenElement) document.exitFullscreen();     // leaving the fullscreen map
   activeTab = name;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll("#tabs .nav-item").forEach((item) =>
@@ -102,9 +107,12 @@ function showTab(name) {
   if (name === "settings") renderSettings();
   if (name === "metar") metarShown();
   if (name === "taf") tafShown();
+  if (name === "aircraft") aircraftShown();
+  if (name === "saved") renderSaved();
   updateChrome();
 }
 
+// A click in the menu
 function navTo(tab) {
   showTab(tab);
   setUrl(pathFor(tab), false);
@@ -134,7 +142,7 @@ $("#brand").addEventListener("click", (e) => {
 });
 $("#settings-btn").addEventListener("click", () => navTo("settings"));
 
-// ---- Settings (kept in this browser's localStorage) ----
+// ---------- Settings (kept in this browser's localStorage) ----------
 const SETTINGS_KEY = "aviation.settings.v1";
 const THEME_DEFAULT = { accent: "#4cc2ff", bg: "#0f1720", panel: "#182430", text: "#e6edf3" };
 const SAFE_MODE = new URLSearchParams(location.search).has("nocss");   // /settings?nocss switches colours and CSS off
@@ -148,13 +156,11 @@ const COUNTRIES = [
 ];
 const COUNTRY_NAME = Object.fromEntries(COUNTRIES);
 const EGGP = { code: "EGGP", name: "Liverpool John Lennon Airport" };
-let settings = { airspaceKm: null, theme: {}, css: "", circuits: [EGGP] };       // circuits: airports added to the circuit list
-try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch (e) { /* use defaults */ }
+// circuits: airports added to the circuit list
+const settings = { airspaceKm: null, theme: {}, css: "", circuits: [EGGP], ...loadStored(SETTINGS_KEY, {}) };
 if (!Array.isArray(settings.circuits)) settings.circuits = [EGGP];
 
-function saveSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* private mode */ }
-}
+const saveSettings = () => saveStored(SETTINGS_KEY, settings);
 
 const KM_MIN = 5, KM_MAX = 1500;
 // Widest map view (km) while the airspace layer is on: Settings, then config.js, then 50
@@ -163,6 +169,7 @@ function airspaceKm() {
   return v >= KM_MIN && v <= KM_MAX ? v : Number(CFG.airspaceKm) || 50;
 }
 
+// Use the colours and CSS from Settings
 function applyAppearance() {
   const root = document.documentElement.style;
   ["--accent", "--bg", "--panel", "--text", "--line", "--muted"].forEach((p) => root.removeProperty(p));
@@ -184,6 +191,7 @@ function applyAppearance() {
   el.textContent = SAFE_MODE ? "" : settings.css || "";
 }
 
+// The Settings page
 function renderSettings() {
   const host = $("#settings-root");
   if (!host) return;
@@ -246,6 +254,7 @@ function renderCircuitList() {
     : "<p class='muted pad'>No airports added.</p>";
 }
 
+// Store the list of circuit airports and redraw what depends on it
 function saveCircuits(list) {
   settings.circuits = list;
   saveSettings();
@@ -253,6 +262,7 @@ function saveCircuits(list) {
   if (current) { renderAirport(current); mtPushWind(); }      // the open airport may gain or lose its circuit card
 }
 
+// Settings: add an airport to the circuit list
 async function addCircuit(input) {
   const say = (text, bad) => {
     const msg = $("#set-circuit-msg");
@@ -262,12 +272,10 @@ async function addCircuit(input) {
   if (!code) { say("Enter an airport code, e.g. EGCC.", true); return; }
   say(`Looking up ${code}…`);
   try {
-    const res = await fetch(`/api/airports/${encodeURIComponent(code)}`);
-    const d = await res.json();
-    if (!res.ok) throw new Error(res.status === 404 ? `No airport found for ${code}.` : d.detail || res.statusText);
-    const { ident, name } = d.airport;
+    const { airport, runways } = await getJson(`/api/airports/${encodeURIComponent(code)}`);
+    const { ident, name } = airport;
     if (settings.circuits.some((c) => c.code === ident)) { say(`${ident} is already on the list.`); return; }
-    if (!d.runways.length) throw new Error(`${ident} has no runways in the data.`);
+    if (!runways.length) throw new Error(`${ident} has no runways in the data.`);
     saveCircuits([...settings.circuits, { code: ident, name }]);
     $("#set-circuit").value = "";
     say(`${ident} added.`);
@@ -276,13 +284,12 @@ async function addCircuit(input) {
   }
 }
 
+// Settings: the table of countries with airspace data
 async function loadCountries() {
   const el = $("#set-countries");
   if (!el) return;
   try {
-    const res = await fetch("/api/airspace/countries");
-    const d = await res.json();
-    if (!res.ok) throw new Error(d.detail || res.statusText);
+    const d = await getJson("/api/airspace/countries");
     el.innerHTML = d.countries.length
       ? `<table><thead><tr><th>Country</th><th class="num">Airspaces</th><th class="num">Waypoints</th><th></th></tr></thead><tbody>${d.countries.map((c) => `
           <tr><td>${esc(COUNTRY_NAME[c.code] || c.code)} <span class="muted">${esc(c.code)}</span></td><td class="num">${esc(c.count)}</td><td class="num">${esc(c.waypoints ?? 0)}</td>
@@ -297,6 +304,7 @@ async function loadCountries() {
   }
 }
 
+// Settings: download or remove the airspace of a country. kind: "import" or "remove"
 async function airspaceAction(kind, cc) {
   const msg = $("#set-msg");
   const say = (text, bad) => {
@@ -307,9 +315,7 @@ async function airspaceAction(kind, cc) {
   say(kind === "remove" ? `Removing ${code}…` : `Downloading ${code}… this can take a few seconds.`);
   try {
     const url = kind === "remove" ? `/api/airspace/${code.toLowerCase()}` : `/api/airspace/import/${code.toLowerCase()}`;
-    const res = await fetch(url, { method: kind === "remove" ? "DELETE" : "POST" });
-    const d = await res.json();
-    if (!res.ok) throw new Error(d.detail || res.statusText);
+    const d = await getJson(url, { method: kind === "remove" ? "DELETE" : "POST" });
     say(kind === "remove" ? `${code} removed.` : `${code}: ${d.count} airspaces and ${d.waypoints ?? 0} waypoints imported.`);
     loadCountries();
     if (airOn) loadAirspace();
@@ -318,44 +324,43 @@ async function airspaceAction(kind, cc) {
   }
 }
 
-// ---- Formatting helpers ----
-const hdgStr = (h) => {
-  if (h == null) return "—";
-  const n = Math.round(h) % 360;
-  return String(n === 0 ? 360 : n).padStart(3, "0") + "°";
-};
-
+// ---------- Formatting helpers ----------
+// 48.3538 -> 48°21′14″N
 function dms(deg, pos, neg) {
   if (deg == null) return "—";
   const total = Math.round(Math.abs(deg) * 3600);
   const d = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  return `${d}°${String(m).padStart(2, "0")}′${String(s).padStart(2, "0")}″${deg >= 0 ? pos : neg}`;
+  return `${d}°${pad(m)}′${pad(s)}″${deg >= 0 ? pos : neg}`;
 }
 
+// 120 -> UTC+2
 function fmtOffset(min) {
   const a = Math.abs(min);
   const h = Math.floor(a / 60);
   const m = a % 60;
-  return `UTC${min < 0 ? "−" : "+"}${h}${m ? ":" + String(m).padStart(2, "0") : ""}`;
+  return `UTC${min < 0 ? "−" : "+"}${h}${m ? ":" + pad(m) : ""}`;
 }
 
+// Time difference with the user's own clock
 function diffText(min) {
   const d = min - -new Date().getTimezoneOffset();
   if (d === 0) return "same as your clock";
   const a = Math.abs(d);
   const h = Math.floor(a / 60);
   const m = a % 60;
-  return `${d > 0 ? "+" : "−"}${h}${m ? ":" + String(m).padStart(2, "0") : ""} h vs your clock`;
+  return `${d > 0 ? "+" : "−"}${h}${m ? ":" + pad(m) : ""} h vs your clock`;
 }
 
-// ---- Map basics (shared by the Map tab and the airport page) ----
+// ---------- Map basics (shared by the Map tab and the airport page) ----------
 // CARTO Voyager with a key (web/public/config.js). Without one, or if its tiles keep failing: OpenStreetMap.
 const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
+// The plain OpenStreetMap map
 const osmTiles = () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: OSM_ATTR });
 
+// The background map to use
 function baseTiles() {
   const key = (CFG.cartoKey || "").trim();
   if (!key) return osmTiles();
@@ -381,6 +386,7 @@ function baseTiles() {
   return carto;
 }
 
+// The fullscreen button on a map
 function addFullscreenControl(map, el) {
   const Ctl = L.Control.extend({
     options: { position: "topleft" },
@@ -402,7 +408,7 @@ function addFullscreenControl(map, el) {
   document.addEventListener("fullscreenchange", () => setTimeout(() => map.invalidateSize(), 100));
 }
 
-// ---- Loading ----
+// ---------- Loading ----------
 async function loadAirport(code) {
   const my = ++loadSeq;
   const out = $("#airport-result");
@@ -417,17 +423,15 @@ async function loadAirport(code) {
     return false;
   };
   try {
-    const res = await fetch(`/api/airports/${encodeURIComponent(code)}`);
-    const body = await res.json();
+    const body = await getJson(`/api/airports/${encodeURIComponent(code)}`);
     if (my !== loadSeq) return false;               // a newer lookup has taken over
-    if (!res.ok) return fail(body.detail || res.statusText);
     renderAirport(body);
     updateChrome();
     metarAirportChanged();
     tafAirportChanged();
     return true;
   } catch (e) {
-    return my === loadSeq ? fail(`Request failed: ${e.message}`) : false;
+    return my === loadSeq ? fail(e.message) : false;
   }
 }
 
@@ -439,24 +443,43 @@ async function openAirport(code, tab = "airport") {
   return ok;
 }
 
-// ---- Events: toolbar search ----
+// The same for an aircraft: /aircraft/<registration>
+async function openAircraft(reg) {
+  showTab("aircraft");
+  const found = await loadAircraft(reg);
+  if (activeTab !== "aircraft") return found;
+  setUrl(found ? pathFor("aircraft") : `/aircraft/${encodeURIComponent(reg)}`, false);
+  updateChrome();
+  return found;
+}
+
+// ---------- Events: toolbar search ----------
+// The search box takes airports and aircraft. The server says which one it is.
+let searchSeq = 0;
 $("#airport-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const input = $("#airport-code");
-  const code = input.value.trim();
-  if (!code) return;
-  const tab = AIRPORT_TABS.has(activeTab) ? activeTab : "airport";
-  if (await openAirport(code, tab)) {      // found: clear the box; not found: keep the text so it can be corrected
+  const input = $("#airport-code"), text = input.value.trim(), my = ++searchSeq;
+  if (!text) return;
+  try {
+    const hit = await getJson(`/api/search?q=${encodeURIComponent(text)}`);
+    if (my !== searchSeq) return;                    // something else was searched meanwhile
     input.value = "";
     input.blur();
+    if (hit.kind === "aircraft") openAircraft(hit.code);
+    else openAirport(hit.code, AIRPORT_TABS.has(activeTab) ? activeTab : "airport");
+  } catch (err) {                                    // keep the text, so it can be corrected
+    if (my !== searchSeq) return;
+    input.setCustomValidity(err.message);
+    input.reportValidity();
   }
 });
+$("#airport-code").addEventListener("input", (e) => e.target.setCustomValidity(""));
 
-// ---- Events: Map popup button, settings page, routing ----
+// ---------- Events: buttons that open an airport, settings page, routing ----------
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-open-airport]");
   if (!b) return;
-  openAirport(b.dataset.openAirport, "airport");
+  openAirport(b.dataset.openAirport, b.dataset.openTab || "airport");
 });
 
 document.addEventListener("input", (e) => {
@@ -503,6 +526,13 @@ document.addEventListener("click", (e) => {
 async function applyRoute() {
   const r = parsePath(location.pathname);
   showTab(r.tab);
+  if (r.tab === "aircraft") {
+    if (r.code && !(aircraft && aircraft.registration === r.code)) await loadAircraft(r.code);
+    if (activeTab !== "aircraft") return;            // left in the meantime
+    if (aircraft) setUrl(pathFor("aircraft"), true); // "/aircraft/grvrm" becomes /aircraft/G-RVRM
+    updateChrome();
+    return;
+  }
   if (!AIRPORT_TABS.has(r.tab)) return;
   const code = r.code || (current ? currentIcao() : DEFAULT_AIRPORT);
   if (!hasCode(code)) {
@@ -512,5 +542,10 @@ async function applyRoute() {
 }
 window.addEventListener("popstate", applyRoute);
 
+// ---------- Start ----------
 applyAppearance();
-applyRoute();
+loadSketches().then(() => {
+  applyRoute();
+  watchFlown();
+  reportSaved();
+});

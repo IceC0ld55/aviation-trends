@@ -4,6 +4,7 @@
 let diagZoom = 1;                // 1 = fits the window, 2 = twice as large
 let check = {};                  // state of the Check panel
 
+// A new airport: forget everything about the last one
 function resetDiagram() {
   diagZoom = 1;
   check = { open: false, status: "idle", data: null, error: null, q: "" };
@@ -11,12 +12,14 @@ function resetDiagram() {
   if (box.open) box.close();
 }
 
+// Open the pop-up
 function openDiagram() {
   const box = $("#diagram-dialog");
   if (!box.open) box.showModal();
   renderDiagram();
 }
 
+// Draw the pop-up for the selected runway
 function renderDiagram() {
   const box = $("#diagram-dialog");
   if (!box.open || !current) return;
@@ -51,15 +54,13 @@ function renderDiagram() {
     <p class="muted note">Runway width is exaggerated. Not for taxiing: use the official aerodrome chart.</p>`;
 }
 
+// Compare the OpenStreetMap taxiways with the runway data, for the Check panel
 async function loadCheck(ident) {
   check.status = "loading";
   renderDiagram();
   let next;
   try {
-    const res = await fetch(`/api/airports/${encodeURIComponent(ident)}/taxiways/check`);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || res.statusText);
-    next = { status: "ok", data: body, error: null };
+    next = { status: "ok", data: await getJson(`/api/airports/${encodeURIComponent(ident)}/taxiways/check`), error: null };
   } catch (e) {
     next = { status: "error", data: null, error: e.message };
   }
@@ -93,6 +94,7 @@ function explainTaxiway(q) {
   return lines.join(" ");
 }
 
+// The Check panel: what is in the data, and a box to look up one taxiway
 function checkPanel() {
   if (!check.open) return "";
   if (check.status === "loading") return `<div class="check"><p class="muted note">Checking…</p></div>`;
@@ -117,7 +119,7 @@ function checkPanel() {
 function northArrow(r) {
   if (r.le_heading_deg_true == null) return "";
   const rot = 90 - r.le_heading_deg_true;   // the diagram has the runway axis pointing right
-  const a = (rot * Math.PI) / 180;
+  const a = rot * RAD;
   const tx = Math.sin(a) * 17, ty = -Math.cos(a) * 17;
   return `<svg class="north" width="34" height="34" viewBox="-20 -20 40 40" role="img" aria-label="North">
     <title>North</title>
@@ -143,6 +145,7 @@ function sceneRoads(junctions, airfield) {
   return ((junctions && junctions.junctions) || []).flatMap((j) => (j.arms || []).map((pts) => ({ label: j.ref, lane: false, pts })));
 }
 
+// The whole scene as SVG. Returns {svg, roads, hidden}: hidden = signs left out because they would overlap
 function runwayScene(r, junctions, airfield, width) {
   const f = (n) => n.toFixed(1);
   const LEN = (airfield && airfield.length_m) || (junctions && junctions.length_m) || r.length_m || 1000;
@@ -193,6 +196,7 @@ function roadPoints(roads) {
   }));
 }
 
+// Tufts and flowers, always in the same places
 function sceneGrass(W, H) {
   const rnd = sceneRandom(7);
   let tufts = "", flowers = "";
@@ -204,6 +208,7 @@ function sceneGrass(W, H) {
   return `<path d="${tufts}" class="sc-tuft"/>${flowers}`;
 }
 
+// The runway with its markings, from x0 to x1
 function sceneRunway(r, x0, x1, y, rw) {
   const f = (n) => n.toFixed(1);
   const grass = surfaceName(r.surface) === "Grass";

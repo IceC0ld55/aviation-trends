@@ -1,27 +1,22 @@
 """SIGMETs worldwide (international plus US domestic) from the NOAA Aviation Weather Center Data API, for the Map tab."""
-import json
 import math
 import re
 import time
-import urllib.parse
-import urllib.request
-from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
+from .common import compass_point, fetch_awc, in_ring
 from .taf import parse_time
+from .wxstore import stored
 
 router = APIRouter()
 
-AWC = "https://aviationweather.gov/api/data/"
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
-TTL = 300
+RECENT_S = 300                # a stored answer younger than this counts as current
 LIMIT = 150
-DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-_cache = {}
 
 
 def to_epoch(v):
+    """A time as a number or text to epoch seconds."""
     if isinstance(v, (int, float)):
         return int(v)
     if isinstance(v, str):
@@ -32,27 +27,18 @@ def to_epoch(v):
     return None
 
 
-def awc_json(path, params):
-    key = (path, tuple(sorted(params.items())))
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < TTL:
-        return hit[1]
-    url = AWC + path + "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        body = resp.read().decode("utf-8", "replace")
-    data = json.loads(body) if body.strip() else []
-    if isinstance(data, dict):
-        lists = [v for v in data.values() if isinstance(v, list)]
-        data = lists[0] if lists else []
-    data = [d for d in data if isinstance(d, dict)]
-    if len(_cache) > 50:
-        _cache.clear()
-    _cache[key] = (time.time(), data)
-    return data
+def job(kind, params):
+    """The key in the store and the function that downloads it."""
+    return kind, lambda: fetch_awc(kind, params)
+
+
+def jobs():
+    """The downloads that prefetch.py does on schedule."""
+    return [job(kind, params) for kind, params, _ in SOURCES]
 
 
 def norm_hazard(h):
+    """The service's many names for a hazard to our short list (see SIG_HAZ in map.js)."""
     s = str(h or "").upper().replace("-", "_")
     if "CONV" in s or s in ("TS", "TSGR"):
         return "CONV"
@@ -80,6 +66,7 @@ def norm_hazard(h):
 
 
 def norm_coords(c):
+    """Outline points as (lat, lon), whichever way the service wrote them."""
     if isinstance(c, list) and c and isinstance(c[0], list) and c[0] and isinstance(c[0][0], list):
         c = c[0]                                  # polygon rings: use the outer ring
     out = []
@@ -97,19 +84,8 @@ def norm_coords(c):
     return out
 
 
-def _inside(pts):
-    inside = False
-    j = len(pts) - 1
-    for i in range(len(pts)):
-        xi, yi = pts[i]
-        xj, yj = pts[j]
-        if (yi > 0) != (yj > 0) and 0 < (xj - xi) * (0 - yi) / (yj - yi) + xi:
-            inside = not inside
-        j = i
-    return inside
-
-
 def _closest(a, b):
+    """The point of the line a-b that is nearest to (0, 0): (distance, x, y)."""
     ax, ay = a
     bx, by = b
     dx, dy = bx - ax, by - ay
@@ -127,7 +103,7 @@ def locate(lat, lon, coords):
     pts = [(((lo - lon + 180) % 360 - 180) * kx, (la - lat) * ky) for la, lo in coords]
     n = len(pts)
     closed = n >= 3
-    if closed and _inside(pts):
+    if closed and in_ring(0, 0, pts):
         return 0.0, True, None
     best = (1e18, 0.0, 0.0)
     if n == 1:
@@ -138,15 +114,17 @@ def locate(lat, lon, coords):
             if d < best[0]:
                 best = (d, cx, cy)
     brg = (math.degrees(math.atan2(best[1], best[2])) + 360) % 360
-    return best[0], False, DIRS[round(brg / 45) % 8]
+    return best[0], False, compass_point(brg)
 
 
 def slim_coords(coords):
+    """At most about 80 rounded points, so the answer stays small."""
     step = max(1, math.ceil(len(coords) / 80))
     return [[round(la, 2), round(lo, 2)] for la, lo in coords[::step]]
 
 
 def norm_isigmet(r):
+    """An international SIGMET in our own field names."""
     return {
         "kind": "sigmet", "source": "isigmet", "hazard": norm_hazard(r.get("hazard")), "hazard_raw": r.get("hazard"),
         "id": f"{r.get('firId') or r.get('icaoId') or ''} {r.get('seriesId') or ''}".strip(),
@@ -158,6 +136,7 @@ def norm_isigmet(r):
 
 
 def norm_airsigmet(r):
+    """A US domestic SIGMET in our own field names."""
     return {
         "kind": "sigmet", "source": "airsigmet", "hazard": norm_hazard(r.get("hazard")), "hazard_raw": r.get("hazard"),
         "id": f"{r.get('icaoId') or ''} {r.get('alphaChar') or ''}".strip(),
@@ -169,15 +148,22 @@ def norm_airsigmet(r):
     }
 
 
-def collect(sources, lat, lon):
+SOURCES = [
+    ("isigmet", {}, norm_isigmet),
+    ("airsigmet", {"type": "sigmet"}, norm_airsigmet),
+]
+
+
+def collect(lat, lon, fresh):
+    """SIGMETs from all sources, nearest first: (items, errors, info about each source)."""
     items, errors, info = [], [], {}
-    for name, path, params, norm in sources:
+    for kind, params, norm in SOURCES:
         try:
-            raw = awc_json(path, params)
+            raw, at, outdated = stored(*job(kind, params), RECENT_S, wait=fresh)
         except Exception as e:
-            errors.append(f"{name}: {e}")
+            errors.append(f"{kind}: {e}")
             continue
-        info[name] = {"count": len(raw), "fields": sorted(raw[0].keys()) if raw else []}
+        info[kind] = {"fetched_at": int(at), "outdated": outdated, "count": len(raw), "fields": sorted(raw[0].keys()) if raw else []}
         for r in raw:
             try:
                 it = norm(r)
@@ -196,15 +182,12 @@ def collect(sources, lat, lon):
     return items, errors, info
 
 
-def stamp():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
 @router.get("/api/sigmet")
-def get_sigmet(lat: float, lon: float):
-    sources = [
-        ("isigmet", "isigmet", {"format": "json"}, norm_isigmet),
-        ("airsigmet", "airsigmet", {"format": "json", "type": "sigmet"}, norm_airsigmet),
-    ]
-    items, errors, info = collect(sources, lat, lon)
-    return {"fetched_at": stamp(), "total": len(items), "items": items[:LIMIT], "errors": errors, "sources": info}
+def get_sigmet(lat: float, lon: float, fresh: bool = False):
+    """SIGMETs worldwide, sorted by distance from the given position. An outdated list comes at once; fresh waits for the newest."""
+    items, errors, info = collect(lat, lon, fresh)
+    return {
+        "fetched_at": min((s["fetched_at"] for s in info.values()), default=None),      # epoch seconds, of the oldest source
+        "outdated": any(s["outdated"] for s in info.values()),
+        "total": len(items), "items": items[:LIMIT], "errors": errors, "sources": info,
+    }

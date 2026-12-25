@@ -1,8 +1,8 @@
 """taxiways.py - taxiways, aprons and runway exits from OpenStreetMap (via the Overpass API).
- 
+
 Everything is converted to "runway coordinates": s = metres along the runway from the 'le' end,
 c = metres across it (positive = left of travel, le -> he).
- 
+
 Big picture of what this file does, in order:
   1. Download OSM ways (lines) tagged taxiway/taxilane/apron/runway around an airport (Overpass).
   2. Cache the result in SQLite for 30 days so we don't hammer the free service.
@@ -10,7 +10,7 @@ Big picture of what this file does, in order:
   4. For each runway, work out which taxiways join it and where (junctions).
   5. For single-runway airports, also build a clipped "airfield picture" in runway coordinates.
   6. Expose it through two endpoints at the bottom.
- 
+
 Geometry vocabulary used below:
   * "polyline" = a list of points joined by straight lines (a road).
   * "polygon"  = a closed polyline (an apron outline).
@@ -21,29 +21,28 @@ import math
 import re                               # re: regular expressions (text pattern matching)
 import time
 import urllib.parse
-import urllib.request
 from collections import Counter         # Counter: counts how often each item occurs
 from datetime import datetime, timezone
- 
+
 from fastapi import APIRouter, HTTPException
- 
+
+from .common import fetch
 from .db import get_conn
- 
+
 # Bundle of this file's endpoints; main.py attaches it with include_router().
 router = APIRouter()
- 
+
 # Two public Overpass servers: if the first fails we try the second.
 OVERPASS_URLS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 ]
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
 CACHE_TTL_S = 30 * 24 * 3600   # how long cached OSM data is trusted: 30 days in seconds
 CACHE_VERSION = 2          # bump when the cached data format changes
 ARM_R = 220                # how far (m) an exit road is followed away from the runway
 ALONG_PAD = 250            # airfield view: metres shown beyond each runway end
 ACROSS_MAX = 600           # airfield view: metres shown either side of the runway
- 
+
 # Spoken taxiway names -> letters, e.g. OSM may say "Foxtrot" instead of "F".
 NATO = {
     "ALPHA": "A", "ALFA": "A", "BRAVO": "B", "CHARLIE": "C", "DELTA": "D", "ECHO": "E",
@@ -52,13 +51,13 @@ NATO = {
     "QUEBEC": "Q", "ROMEO": "R", "SIERRA": "S", "TANGO": "T", "UNIFORM": "U", "VICTOR": "V",
     "WHISKEY": "W", "XRAY": "X", "X-RAY": "X", "YANKEE": "Y", "ZULU": "Z",
 }
- 
- 
+
+
 # ---------- Overpass + cache ----------
- 
+
 def fetch_overpass(south, west, north, east):
     """Ask the Overpass API for all taxiway/taxilane/apron/runway lines in a bounding box.
- 
+
     Returns the raw list of OSM "elements".
     """
     # Overpass has its own query language. Reading it:
@@ -70,25 +69,23 @@ def fetch_overpass(south, west, north, east):
         f'way["aeroway"~"^(taxiway|taxilane|apron|runway)$"]({south},{west},{north},{east});'
         ");out geom;"
     )
- 
- 
+
+
 def run_overpass(query, timeout=60):
     """Send a query to Overpass and return its "elements". Raises RuntimeError if every server fails."""
     body = urllib.parse.urlencode({"data": query}).encode()   # form-encode, then to bytes (makes it a POST)
     last_err = None
     for url in OVERPASS_URLS:             # try each mirror in turn
         try:
-            req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))["elements"]
+            return json.loads(fetch(url, data=body, timeout=timeout))["elements"]
         except Exception as e:  # try the next mirror
             last_err = e
     raise RuntimeError(str(last_err))
- 
- 
+
+
 def slim(elements):
     """Keep only what we need, to keep the cache small.
- 
+
     Reduces each OSM way to: type of aeroway, ref (designator), name, and a
     list of [lat, lon] points. Drops everything else (other tags, node IDs...).
     """
@@ -109,8 +106,8 @@ def slim(elements):
             }
         )
     return out
- 
- 
+
+
 def label_from(ref, name):
     """Taxiway designator from OSM tags: ref first, then a name like 'Foxtrot' or 'Taxiway F'."""
     ref = (ref or "").strip()
@@ -129,44 +126,44 @@ def label_from(ref, name):
     if m and m.group(1) in NATO:
         return NATO[m.group(1)] + (m.group(2) or "")
     return name if len(name) <= 4 else ""  # short names are probably designators; long ones are not
- 
- 
+
+
 def natural(s):
     """Sort key for 'natural' ordering: A, A1, A2, A10, B (not A, A1, A10, A2).
- 
+
     Splits the text into digit and non-digit chunks; digits become numbers so they compare numerically.
     Use as: sorted(labels, key=natural)
     """
     return [int(t) if t.isdigit() else t.upper() for t in re.split(r"(\d+)", s)]
- 
- 
+
+
 # ---------- Geometry ----------
- 
+
 def norm_rwy(s):
     """'08L' and '8L' should match."""
     s = (s or "").strip().upper()
     while len(s) > 1 and s[0] == "0" and s[1].isdigit():   # strip leading zeros
         s = s[1:]
     return s
- 
- 
+
+
 def bearing(p, q):
     """Compass-style direction (degrees, 0-360) from point p to point q.
- 
+
     Points are (x east, y north), so atan2(dx, dy) gives angle clockwise from north.
     """
     return math.degrees(math.atan2(q[0] - p[0], q[1] - p[1])) % 360
- 
- 
+
+
 def ang_diff(a, b):
     """Smallest difference between two angles, 0-180 (handles wrap-around: 350 vs 10 = 20)."""
     d = abs(a - b) % 360
     return min(d, 360 - d)
- 
- 
+
+
 def runway_axis(rw, osm_runways, proj):
     """Return (p1, p2, source) in metres, oriented so p1 is the 'le' end, or None.
- 
+
     Prefers the runway line drawn in OpenStreetMap (usually more accurate);
     falls back to the end coordinates from OurAirports. `proj` converts
     lat/lon to metres. `source` says which one was used.
@@ -200,8 +197,8 @@ def runway_axis(rw, osm_runways, proj):
             "OurAirports",
         )
     return None
- 
- 
+
+
 def _pt_seg(p, a, b):
     """Distance from point p to the line SEGMENT a-b (not the infinite line)."""
     ax, ay = a
@@ -211,17 +208,17 @@ def _pt_seg(p, a, b):
     # t = how far along the segment the closest point is (0 = at a, 1 = at b), clamped to 0..1
     t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / l2))
     return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
- 
- 
+
+
 def _ccw(a, b, c):
     """Cross-product test: sign tells which side of line a->b the point c is on.
- 
+
     Positive/negative = left/right (or the reverse), 0 = exactly on the line.
     Used to detect whether two segments cross.
     """
     return (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0])
- 
- 
+
+
 def seg_seg_dist(p, q, a, b):
     """Shortest distance between segment p-q and segment a-b (0 if they cross)."""
     # If a and b are on opposite sides of p-q AND p and q are on opposite sides of a-b, they cross.
@@ -229,19 +226,19 @@ def seg_seg_dist(p, q, a, b):
         return 0.0  # they cross
     # Otherwise the closest approach is at one of the four endpoints.
     return min(_pt_seg(p, a, b), _pt_seg(q, a, b), _pt_seg(a, p, q), _pt_seg(b, p, q))
- 
- 
+
+
 def polyline_dist(pts, a, b):
     """Shortest distance between a polyline (list of points) and the segment a-b."""
     best = float("inf")                                   # start with "infinitely far"
     for p, q in zip(pts, pts[1:]):                        # each piece of the polyline
         best = min(best, seg_seg_dist(p, q, a, b))
     return best
- 
- 
+
+
 def clip_segment(a, b, box):
     """Cut the segment a-b to a rectangle (Liang-Barsky algorithm).
- 
+
     box = (xmin, xmax, ymin, ymax). Returns the part inside as (start, end),
     or None if the segment is entirely outside.
     """
@@ -266,8 +263,8 @@ def clip_segment(a, b, box):
                     return None
                 t1 = min(t1, r)
     return (x0 + t0 * dx, y0 + t0 * dy), (x0 + t1 * dx, y0 + t1 * dy)
- 
- 
+
+
 def clip_polyline(pts, box):
     """Clip a polyline to a rectangle. Returns a LIST of runs (a road can leave and re-enter the box)."""
     runs, cur = [], []
@@ -288,26 +285,26 @@ def clip_polyline(pts, box):
     if len(cur) >= 2:
         runs.append(cur)
     return runs
- 
- 
+
+
 def clip_polygon(pts, box):
     """Sutherland-Hodgman clip of a polygon to a rectangle.
- 
+
     Clips against one box edge at a time. For each corner of the polygon:
     keep it if inside; add intersection points where the outline crosses the edge.
     """
     xmin, xmax, ymin, ymax = box
- 
+
     def x_int(a, b, x):
         """Point where segment a-b crosses the vertical line at x."""
         t = (x - a[0]) / (b[0] - a[0])
         return (x, a[1] + t * (b[1] - a[1]))
- 
+
     def y_int(a, b, y):
         """Point where segment a-b crosses the horizontal line at y."""
         t = (y - a[1]) / (b[1] - a[1])
         return (a[0] + t * (b[0] - a[0]), y)
- 
+
     # For each of the 4 edges: (is this point on the inside?, where does a segment cross the edge?)
     # `lambda` = a tiny one-line function.
     edges = [
@@ -330,8 +327,8 @@ def clip_polygon(pts, box):
             elif inside(prev):                # leaving: add the crossing point
                 out.append(inter(prev, cur))
     return out
- 
- 
+
+
 def dedupe(pts):
     """Remove consecutive duplicate points (rounding can create repeats)."""
     out = []
@@ -339,18 +336,18 @@ def dedupe(pts):
         if not out or p != out[-1]:
             out.append(p)
     return out
- 
- 
+
+
 # ---------- Runway exits ----------
- 
+
 def far_c(pts):
     """The 'across' (c) value of the point furthest from the runway centreline."""
     return max(pts, key=lambda p: abs(p[1]))[1]
- 
- 
+
+
 def outward_arms(rel, best, leave):
     """From the node nearest the runway centreline, follow the taxiway outwards in both directions.
- 
+
     rel   = taxiway points in runway coordinates [(s, c), ...]
     best  = index of the point closest to the centreline (the junction)
     leave = how far from the centreline an arm must get to count as really leaving the runway
@@ -369,11 +366,11 @@ def outward_arms(rel, best, leave):
         if len(pts) >= 2 and abs(far_c(pts)) > leave:
             arms.append(pts)
     return arms
- 
- 
+
+
 def find_junctions(p1, p2, width_m, taxiways):
     """Where do named taxiways join or cross the runway? Returns (length, junctions, rejected).
- 
+
     p1, p2   = runway ends in metres; width_m = runway width
     taxiways = list of {"label", "pts"} dicts
     junctions = accepted joins, sorted along the runway
@@ -391,7 +388,7 @@ def find_junctions(p1, p2, width_m, taxiways):
     #   zone    = how close a taxiway point must be to be looked at at all
     #   connect = a taxiway must come at least this close to count as joining
     #   leave   = an arm must reach beyond this to count as an actual exit
- 
+
     found, rejected = [], []
     for tw in taxiways:
         rel = []
@@ -402,7 +399,7 @@ def find_junctions(p1, p2, width_m, taxiways):
         n = len(rel)
         # True for each point that lies within the zone around the runway.
         inside = [(-40 <= s <= length + 40 and abs(c) <= zone) for s, c in rel]
- 
+
         i = 0
         while i < n:
             # Find a consecutive run of "inside" points (i..j): one visit of the taxiway to the runway.
@@ -414,7 +411,7 @@ def find_junctions(p1, p2, width_m, taxiways):
                 j += 1
             run = list(range(i, j + 1))
             i = j + 1
- 
+
             along = [rel[k][0] for k in run]
             across = [abs(rel[k][1]) for k in run]
             # Rejection test 1: never gets close enough to touch the runway edge.
@@ -441,7 +438,7 @@ def find_junctions(p1, p2, width_m, taxiways):
                     "arms": [[[round(s), round(c)] for s, c in a] for a in arms],
                 }
             )
- 
+
     found.sort(key=lambda j: j["s"])          # order along the runway, le -> he
     # Merge duplicates: the same taxiway, same side, within 40 m is probably split OSM ways.
     merged = []
@@ -453,36 +450,36 @@ def find_junctions(p1, p2, width_m, taxiways):
             continue
         merged.append(j)
     return length, merged, rejected
- 
- 
+
+
 # ---------- Full airfield (single-runway airports) ----------
- 
+
 def build_airfield(p1, p2, length, width_m, source, ways, aprons):
     """Build the whole-airfield picture in runway coordinates, clipped to a viewing box.
- 
+
     Returns taxiway runs, apron polygons, the extent (bounding box) of everything
     drawn, and the list of taxiway labels - ready for the front end to draw.
     """
     dx, dy = p2[0] - p1[0], p2[1] - p1[1]
     ux, uy = dx / length, dy / length
     nx, ny = -uy, ux
- 
+
     def rc(p):
         """Convert a metric point (x, y) to runway coordinates (s, c)."""
         rx, ry = p[0] - p1[0], p[1] - p1[1]
         return (rx * ux + ry * uy, rx * nx + ry * ny)
- 
+
     # The visible window: a bit beyond each runway end, and ACROSS_MAX each side.
     box = (-ALONG_PAD, length + ALONG_PAD, -ACROSS_MAX, ACROSS_MAX)
     ext = [-60.0, length + 60.0, -width_m / 2 - 10, width_m / 2 + 10]  # s_min, s_max, c_min, c_max
- 
+
     def grow(s, c):
         """Stretch the extent list so it includes the point (s, c)."""
         ext[0] = min(ext[0], s)
         ext[1] = max(ext[1], s)
         ext[2] = min(ext[2], c)
         ext[3] = max(ext[3], c)
- 
+
     tw_out = []
     for w in ways:
         runs_out = []
@@ -494,7 +491,7 @@ def build_airfield(p1, p2, length, width_m, source, ways, aprons):
                     grow(s, c)
         if runs_out:
             tw_out.append({"label": w["label"], "kind": w["aeroway"], "runs": runs_out})
- 
+
     ap_out = []
     for poly in aprons:
         clipped = clip_polygon([rc(p) for p in poly], box)
@@ -508,7 +505,7 @@ def build_airfield(p1, p2, length, width_m, source, ways, aprons):
         ap_out.append(r)
         for s, c in r:
             grow(s, c)
- 
+
     # Unique, naturally sorted list of taxiway names to show in a legend.
     labels = sorted({t["label"] for t in tw_out if t["kind"] == "taxiway" and t["label"]}, key=natural)
     return {
@@ -523,13 +520,13 @@ def build_airfield(p1, p2, length, width_m, source, ways, aprons):
         "aprons": ap_out,
         "labels": labels,
     }
- 
- 
+
+
 # ---------- Shared loading ----------
- 
+
 def _context(code, refresh):
     """Load everything both endpoints need: airport, runways, and OSM data (cached or fresh).
- 
+
     code    = ICAO/IATA code from the URL
     refresh = True forces a new download, ignoring the cache
     Raises HTTPException: 404 unknown airport, 422 no coordinates, 502 Overpass failed.
@@ -558,7 +555,7 @@ def _context(code, refresh):
         cached = conn.execute(
             "SELECT fetched_at, payload FROM osm_cache WHERE ident = ?", (ident,)
         ).fetchone()
- 
+
     # Collect every known coordinate of this airport (centre + all runway ends)...
     lats, lons = [], []
     if airport["latitude_deg"] is not None:
@@ -574,7 +571,7 @@ def _context(code, refresh):
     # ...and make a search box around them (~2 km north/south, ~2 km east/west margin).
     south, north = min(lats) - 0.02, max(lats) + 0.02
     west, east = min(lons) - 0.03, max(lons) + 0.03
- 
+
     now = int(time.time())                    # current time in seconds
     elements, fetched_at = None, now
     stale = None                              # an old copy, for when the download fails
@@ -608,11 +605,11 @@ def _context(code, refresh):
         "ident": ident, "runways": runways, "elements": elements,
         "fetched_at": fetched_at, "lats": lats, "lons": lons,
     }
- 
- 
+
+
 def _projection(ctx):
     """Build the local flat-map conversion for an airport: returns (proj, unproj).
- 
+
     A flat approximation is accurate enough over a few km. It centres on the
     average coordinate (lat0, lon0); one degree of longitude is shorter the
     further you are from the equator (hence the cosine). 111320 and 110540 are
@@ -625,19 +622,19 @@ def _projection(ctx):
     lats, lons = ctx["lats"], ctx["lons"]
     lat0, lon0 = sum(lats) / len(lats), sum(lons) / len(lons)
     kx, ky = 111320.0 * math.cos(math.radians(lat0)), 110540.0
- 
+
     def proj(lat, lon):
         return ((lon - lon0) * kx, (lat - lat0) * ky)
- 
+
     def unproj(x, y):
         return (lat0 + y / ky, lon0 + x / kx)
- 
+
     return proj, unproj
- 
- 
+
+
 def _prepare(ctx, proj):
     """Turn the loaded data into metric geometry: returns (ways, aprons, axes).
- 
+
     ways   = taxiways/taxilanes with label and points in metres
     aprons = apron polygons in metres
     axes   = list of (runway row, axis) where axis comes from runway_axis()
@@ -659,13 +656,13 @@ def _prepare(ctx, proj):
             aprons.append([proj(a, b) for a, b in e["geometry"]])
     axes = [(rw, runway_axis(rw, osm_runways, proj)) for rw in ctx["runways"]]
     return ways, aprons, axes
- 
- 
+
+
 def _width(rw):
     """Runway width in metres; assumes 150 ft if the data has none."""
     return (rw["width_ft"] or 150) * 0.3048
- 
- 
+
+
 def _source(ctx):
     """The attribution block for OpenStreetMap data (required by its licence) with fetch time."""
     return {
@@ -673,11 +670,11 @@ def _source(ctx):
         "url": "https://www.openstreetmap.org/copyright",
         "retrieved_at": datetime.fromtimestamp(ctx["fetched_at"], timezone.utc).isoformat(timespec="seconds"),
     }
- 
- 
+
+
 def _airfield_for(axes, ways, aprons):
     """Build the airfield picture, but only for airports with exactly ONE usable runway.
- 
+
     (With several runways the single runway-based coordinate system no longer makes sense.)
     Returns None otherwise.
     """
@@ -687,10 +684,10 @@ def _airfield_for(axes, ways, aprons):
         if length >= 100:
             return build_airfield(p1, p2, length, _width(rw), source, ways, aprons)
     return None
- 
- 
+
+
 # ---------- Endpoints ----------
- 
+
 # Called like: GET /api/airports/EDDM/taxiways   (add ?refresh=true to bypass the cache)
 @router.get("/api/airports/{code}/taxiways")
 def airport_taxiways(code: str, refresh: bool = False):
@@ -700,7 +697,7 @@ def airport_taxiways(code: str, refresh: bool = False):
     ways, aprons, axes = _prepare(ctx, proj)
     # Only named taxiways (not taxilanes/unnamed) are used to detect junctions.
     labelled = [w for w in ways if w["aeroway"] == "taxiway" and w["label"]]
- 
+
     out = []
     for rw, axis in axes:
         entry = {
@@ -727,15 +724,15 @@ def airport_taxiways(code: str, refresh: bool = False):
                     }
                 )
         out.append(entry)
- 
+
     return {
         "airport": ctx["ident"],
         "source": _source(ctx),
         "runways": out,
         "airfield": _airfield_for(axes, ways, aprons),
     }
- 
- 
+
+
 @router.get("/api/airports/{code}/taxiways/check")
 def airport_taxiways_check(code: str):
     """Double-check report: what does OSM have, and why is each taxiway on or off the diagram?"""
@@ -745,7 +742,7 @@ def airport_taxiways_check(code: str):
     taxi = [w for w in ways if w["aeroway"] == "taxiway"]
     named = [w for w in taxi if w["label"]]
     per_label = Counter(w["label"] for w in named)    # e.g. {"A": 3, "B": 1}: OSM ways per designator
- 
+
     runways_out = []
     for rw, axis in axes:
         entry = {
@@ -774,7 +771,7 @@ def airport_taxiways_check(code: str):
                     nearest[w["label"]] = d
             entry["nearest"] = {k: round(v) for k, v in nearest.items()}
         runways_out.append(entry)
- 
+
     af = _airfield_for(axes, ways, aprons)
     return {
         "airport": ctx["ident"],

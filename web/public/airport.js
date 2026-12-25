@@ -1,5 +1,5 @@
 // Airport tab: key information, runways, frequencies, the airport map with moving wind, and the suggested circuit.
-// Loaded before app.js, so it only defines things. Helpers from app.js ($, esc, current, baseTiles, ...) are used
+// Loaded before app.js, so it only defines things. Helpers from app.js (current, baseTiles, ...) are used
 // inside functions, which run once every file has loaded. The runway diagram pop-up is in diagram.js.
 
 // ---------- State ----------
@@ -93,7 +93,7 @@ function renderAirport(data) {
     <div class="card">
       <div class="card-head">
         <h2>Runway info</h2>
-        ${data.runways.length ? `<button type="button" id="open-diagram" class="diagram-btn" title="Open the runway diagram" aria-label="Open the runway diagram">${RWY_ICON}</button>` : ""}
+        ${data.runways.length ? `<button type="button" id="open-diagram" class="diagram-btn" title="Open the runway diagram" aria-label="Open the runway diagram">${sketch("icons/runway", RWY_ICON)}</button>` : ""}
       </div>
       <div id="rwy-table"></div>
       <p class="muted note">Headings are true, not magnetic.</p>
@@ -186,7 +186,7 @@ function renderRunwayTable() {
   const rows = current.runways.map((r, i) => `
     <tr data-rwy="${i}" class="${i === selectedRwy ? "active" : ""}">
       <td><b>${esc(r.le_ident)} / ${esc(r.he_ident)}</b></td>
-      <td>${hdgStr(r.le_heading_deg_true)} / ${hdgStr(r.he_heading_deg_true)}</td>
+      <td>${fmtDeg(r.le_heading_deg_true)} / ${fmtDeg(r.he_heading_deg_true)}</td>
       <td>${esc(r.length_m)} m</td>
       <td>${esc(r.width_m)} m</td>
       <td>${esc(surfaceName(r.surface))}</td>
@@ -196,6 +196,7 @@ function renderRunwayTable() {
     : "<p class='muted'>No runway data.</p>";
 }
 
+// Show another runway in the table, on the map and in the diagram
 function selectRunway(i) {
   selectedRwy = i;
   renderRunwayTable();
@@ -209,10 +210,7 @@ async function loadTaxiways(ident) {
   renderDiagram();
   let next;
   try {
-    const res = await fetch(`/api/airports/${encodeURIComponent(ident)}/taxiways`);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || res.statusText);
-    next = { status: "ok", data: body };
+    next = { status: "ok", data: await getJson(`/api/airports/${encodeURIComponent(ident)}/taxiways`) };
   } catch (e) {
     next = { status: "error", error: e.message };
   }
@@ -235,11 +233,13 @@ function fixedMap(el, airport = current.airport) {
   return map;
 }
 
+// Fit a map to its points. It remembers them, for when the map was hidden or changes size
 function fitFixed(map, points, padding) {
   if (points && points.length) map.fixedView = [points, { padding: [padding, padding], animate: false }];
   if (map.fixedView && map.getSize().x) map.fitBounds(...map.fixedView);      // width 0: another tab is open
 }
 
+// A runway number on the map
 function runwayLabel(ident, at) {
   return L.marker(at, {
     icon: L.divIcon({ className: "rwy-lbl", html: `<span>${esc(ident)}</span>`, iconSize: [44, 16], iconAnchor: [22, 8] }),
@@ -251,12 +251,13 @@ function runwayLabel(ident, at) {
 // ---------- Airport map ----------
 // The point m metres beyond a, on the line from b through a
 function beyond(a, b, m) {
-  const kx = 111320 * Math.cos((a[0] * Math.PI) / 180), ky = 110540;
+  const kx = 111320 * Math.cos(a[0] * RAD), ky = 110540;
   const dx = (a[1] - b[1]) * kx, dy = (a[0] - b[0]) * ky;
   const d = Math.hypot(dx, dy) || 1;
   return [a[0] + ((dy / d) * m) / ky, a[1] + ((dx / d) * m) / kx];
 }
 
+// The map of the airport page
 function initAirportMap() {
   const el = $("#ap-map");
   const a = current.airport;
@@ -295,9 +296,9 @@ function runwayEnds(r, a) {
   }
   if (hdg == null) return null;
   const half = (r.length_m || 400) / 2;
-  const rad = (hdg * Math.PI) / 180;
+  const rad = hdg * RAD;
   const dLat = (Math.cos(rad) * half) / 110540;
-  const dLon = (Math.sin(rad) * half) / (111320 * Math.cos((a.latitude_deg * Math.PI) / 180));
+  const dLon = (Math.sin(rad) * half) / (111320 * Math.cos(a.latitude_deg * RAD));
   return {
     le: [a.latitude_deg - dLat, a.longitude_deg - dLon],
     he: [a.latitude_deg + dLat, a.longitude_deg + dLon],
@@ -305,6 +306,7 @@ function runwayEnds(r, a) {
   };
 }
 
+// Runways on the airport map, the selected one highlighted
 function drawRunways() {
   if (!airportMap) return;
   if (rwyLayer) rwyLayer.remove();
@@ -341,15 +343,17 @@ function setWind(w) {
   if (circuit.status === "ok" && !circuit.runway) renderCircuit();      // the best runway may have changed
 }
 
+// The wind in words, below the map
 function windText() {
   if (!wind) return metarState.status === "loading" ? "Loading METAR wind…" : "No METAR wind for this airport";
   const gust = wind.gust_kt ? `, gusting ${wind.gust_kt} kt` : "";
   const time = wind.time ? ` · ${wind.time}` : "";
   if (wind.calm) return `Calm${time}`;
   if (wind.dir == null) return `${wind.variable ? "Variable" : "Direction not reported"}, ${wind.speed_kt ?? "—"} kt${gust}${time}`;
-  return `${hdgStr(wind.dir)} at ${wind.speed_kt} kt${gust}${time}`;
+  return `${fmtDeg(wind.dir)} at ${wind.speed_kt} kt${gust}${time}`;
 }
 
+// Wind text, button and moving streaks, after new wind data or a click
 function updateWind() {
   const text = $("#wind-text"), btn = $("#wind-toggle"), el = $("#ap-map");
   if (!text || !btn) return;
@@ -365,6 +369,7 @@ function updateWind() {
 const WIND_BLUE = "20,110,230", GUST_RED = "226,48,48";
 const GUST_EVERY = 5, GUST_LASTS = 2.4;                         // seconds
 
+// Stop the moving wind on a map
 function clearWind(el) {
   const canvas = el.querySelector(".wind-canvas");
   if (canvas) canvas.remove();                                  // this also ends its animation
@@ -386,7 +391,7 @@ function animateWind(el, winds) {
   let W = 0, H = 0, last = 0, clock = GUST_EVERY - 1;           // the first gust comes after a second
 
   const spawn = (w, age) => {
-    const to = ((w.dir == null ? Math.random() * 360 : w.dir + 180) * Math.PI) / 180;   // wind is reported as where it comes FROM
+    const to = (w.dir == null ? Math.random() * 360 : w.dir + 180) * RAD;   // wind is reported as where it comes FROM
     return {
       x: Math.random() * W, y: Math.random() * H, ux: Math.sin(to), uy: -Math.cos(to),
       age, life: 1.6 + Math.random() * 1.8, pace: 0.75 + Math.random() * 0.5,
@@ -456,12 +461,7 @@ const CIRCUIT_REASON = {
 
 // First the circuit without noise data, which is instant, then again once OpenStreetMap has answered
 async function loadCircuit(ident) {
-  const get = async (noise) => {
-    const res = await fetch(`/api/airports/${encodeURIComponent(ident)}/circuit?noise=${noise}`);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
-    return body;
-  };
+  const get = (noise) => getJson(`/api/airports/${encodeURIComponent(ident)}/circuit?noise=${noise}`);
   const show = (data, note) => {
     if (!current || current.airport.ident !== ident) return false;     // another airport has been opened
     Object.assign(circuit, { status: "ok", data, note });
@@ -487,14 +487,15 @@ async function loadCircuit(ident) {
 function circuitRunway(list) {
   const headwind = (c) => {
     const [a, b] = [c.threshold, c.far_end];
-    const hdg = (Math.atan2((b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180), b[0] - a[0]) * 180) / Math.PI;
-    return Math.cos(((wind.dir - hdg) * Math.PI) / 180);
+    const hdg = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * RAD), b[0] - a[0]) / RAD;
+    return Math.cos((wind.dir - hdg) * RAD);
   };
   const picked = list.find((c) => c.runway === circuit.runway);
   if (picked) return picked;
   return wind && wind.dir != null ? list.reduce((best, c) => (headwind(c) > headwind(best) + 0.01 ? c : best)) : list[0];
 }
 
+// The circuit card: runway buttons, map and facts
 function renderCircuit() {
   const host = $("#circuit-info");
   if (!host) return;
@@ -515,7 +516,7 @@ function renderCircuit() {
     : c.over_m < 50 ? "Avoids built-up areas"
     : `${km(c.over_m)} over built-up areas${saved >= 100 ? ` (standard shape: ${km(c.standard_over_m)})` : ""}`;
   const height = d.altitude_ft == null ? `${d.height_ft} ft above the airfield`
-    : `${d.altitude_ft.toLocaleString("en-US")} ft AMSL <small>${d.altitude_source === "file" ? "from the hand-made AIP file" : `about ${d.height_ft} ft above the airfield, ${d.altitude_source === "aip" ? "UK AIP" : "usual value"}`}</small>`;
+    : `${fmtNum(d.altitude_ft)} ft AMSL <small>${d.altitude_source === "file" ? "from the hand-made AIP file" : `about ${d.height_ft} ft above the airfield, ${d.altitude_source === "aip" ? "UK AIP" : "usual value"}`}</small>`;
   const reason = d.aip && ["standard", "quieter"].includes(c.side_reason) ? "varies" : c.side_reason;
   const rules = d.aip ? `
       <dt>Rules</dt><dd>${d.aip.rules.length ? `<ul class="circuit-rules">${d.aip.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
@@ -530,6 +531,7 @@ function renderCircuit() {
     <p class="circuit-warn"><b>Suggestion only, not the published circuit.</b> The drawn line does not check airspace, terrain or the local rules. Fly the circuit in the AIP.</p>`;
 }
 
+// One circuit on its map. d = the API answer, c = the chosen circuit
 function drawCircuit(d, c) {
   const el = $("#circuit-map");
   el.hidden = false;
@@ -549,12 +551,12 @@ function drawCircuit(d, c) {
 
   const arrow = (from, to) => {
     const p = circuit.map.latLngToContainerPoint(from), q = circuit.map.latLngToContainerPoint(to);
-    const deg = (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI;
+    const deg = Math.atan2(q.y - p.y, q.x - p.x) / RAD;
     return `<svg viewBox="0 0 14 14" width="14" height="14" style="transform:rotate(${deg.toFixed(0)}deg)"><path d="M2 1.5L12.5 7L2 12.5L4.5 7Z"/></svg>`;
   };
   Object.entries(c.legs).forEach(([name, at]) => {
     // direction of flight at the path point nearest to the label
-    const dist = (p) => Math.hypot(p[0] - at[0], (p[1] - at[1]) * Math.cos((at[0] * Math.PI) / 180));
+    const dist = (p) => Math.hypot(p[0] - at[0], (p[1] - at[1]) * Math.cos(at[0] * RAD));
     const i = c.path.reduce((best, p, k) => (k < c.path.length - 1 && dist(p) < dist(c.path[best]) ? k : best), 0);
     L.marker(at, {
       ...still, keyboard: false,

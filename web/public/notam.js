@@ -1,5 +1,5 @@
-// UK NOTAMs: a pop-up opened from the METAR tab. The data is the bulletin that NATS publishes, refreshed every 3 hours.
-// Loaded after metar.js and before app.js. Helpers from both ($, esc, current, mtPad, ...) are used inside functions.
+// UK NOTAMs: a pop-up opened from the METAR tab and from the Saved page. The data is the bulletin that NATS publishes, refreshed every 3 hours.
+// Loaded after metar.js and before app.js. Helpers from both ($, esc, current, pad, ...) are used inside functions.
 
 const NF_SEV = {
   closed: { label: "Closed", color: "#e04a4a" },
@@ -27,29 +27,34 @@ const NF_ABBR = {
   VIS: "visibility", VOR: "VHF omnidirectional range", WEF: "with effect from", WI: "within", WIP: "work in progress",
 };
 
+let nfIcao = "";                 // the aerodrome in the pop-up
 let nfData = null;               // the last /api/notams response
 let nfView = "notams";           // "notams" (the aerodrome) or "nearby" (airspace warnings)
 
+// The current time in seconds, and a time as text
 const nfNow = () => Date.now() / 1000;
 function nfT(sec) {
   const d = new Date(sec * 1000);
-  return `${mtPad(d.getUTCDate())} ${MT_MONTHS[d.getUTCMonth()]} ${mtPad(d.getUTCHours())}:${mtPad(d.getUTCMinutes())}Z`;
+  return `${pad(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}Z`;
 }
+// A duration as text
 function nfDur(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  if (h < 48) return `${h} h ${mtPad(m % 60)} min`;
+  if (h < 48) return `${h} h ${pad(m % 60)} min`;
   return `${Math.floor(h / 24)} d ${h % 24} h`;
 }
 function nfAbbr(text) {                    // abbreviations get a hover explanation; the text itself is not changed
   return String(text || "").split(/(\b[A-Z][A-Z\/]{1,6}\b)/g)
     .map((part, i) => (i % 2 && NF_ABBR[part] ? `<abbr title="${esc(NF_ABBR[part])}">${esc(part)}</abbr>` : esc(part))).join("");
 }
+// There are NOTAMs for UK aerodromes only
 const nfAvailable = () => !!current && current.airport.iso_country === "GB" && /^EG[A-Z]{2}$/.test(currentIcao());
 const nfButton = () => (nfAvailable()
-  ? `<button type="button" class="mt-atis nf-open" data-nf-open><span>NOTAM</span><b>View</b></button>` : "");
+  ? `<button type="button" class="mt-atis nf-open" data-nf-open="${esc(currentIcao())}"><span>NOTAM</span><b>View</b></button>` : "");
 
+// The period of a NOTAM and where we are in it
 function nfWhen(n) {
   const now = nfNow();
   const end = n.permanent ? "permanent" : n.to ? `${nfT(n.to)}${n.estimated ? " (estimated)" : ""}` : "no end given";
@@ -59,6 +64,7 @@ function nfWhen(n) {
   return { upcoming, status, period: `${n.from ? nfT(n.from) : "—"} – ${end}` };
 }
 
+// One NOTAM
 function nfCard(n) {
   const sev = NF_SEV[n.severity];
   const when = nfWhen(n);
@@ -75,6 +81,7 @@ function nfCard(n) {
     </article>`;
 }
 
+// The pop-up. message: {text, error} to show instead of the list
 function nfRender(message) {
   const box = $("#notam-dialog");
   let body = `<p class="${message && message.error ? "error" : "soon"}">${esc(message ? message.text : "")}</p>`;
@@ -94,31 +101,32 @@ function nfRender(message) {
   }
   box.innerHTML = `
     <div class="tf-pop-card">
-      <div class="card-head"><b>${esc(currentIcao())} · NOTAMs</b><button type="button" class="dialog-x" data-nf-close aria-label="Close">&times;</button></div>
+      <div class="card-head"><b>${esc(nfIcao)} · NOTAMs</b><button type="button" class="dialog-x" data-nf-close aria-label="Close">&times;</button></div>
       ${body}
     </div>`;
 }
 
-async function nfOpen() {
-  const icao = currentIcao();
+// Open the pop-up and load the NOTAMs of an airport
+async function nfOpen(icao) {
   const box = $("#notam-dialog");
+  nfIcao = icao;
   nfView = "notams";
   nfRender({ text: "Loading NOTAMs…" });
   box.showModal();
-  let message;
+  let message, data;
   try {
-    const res = await fetch(`/api/notams/${encodeURIComponent(icao)}`);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || res.statusText);
-    nfData = body;
+    data = await getJson(`/api/notams/${encodeURIComponent(icao)}`);
   } catch (e) {
     message = { error: true, text: `Could not load the NOTAMs: ${e.message}` };
   }
-  if (box.open && icao === currentIcao()) nfRender(message);
+  if (!box.open || icao !== nfIcao) return;      // closed, or opened for another airport
+  nfData = data;
+  nfRender(message);
 }
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-nf-open]")) { nfOpen(); return; }
+  const open = e.target.closest("[data-nf-open]");
+  if (open) { nfOpen(open.dataset.nfOpen); return; }
   const view = e.target.closest("[data-nf-view]");
   if (view) { nfView = view.dataset.nfView; nfRender(); return; }
   if (e.target.closest("[data-nf-close]") || e.target.id === "notam-dialog") $("#notam-dialog").close();      // the dialog itself: its backdrop

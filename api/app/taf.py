@@ -1,27 +1,21 @@
 """TAF from the NOAA Aviation Weather Center Data API, decoded into an hourly timeline for the TAF tab.
 
-Source: https://aviationweather.gov/data/api/ (free, no key). Results are cached for five minutes.
+Source: https://aviationweather.gov/data/api/ (free, no key). Results are stored, see wxstore.py.
 The raw TAF text is decoded here, which keeps metric visibility and the change groups exact.
 """
-import json
 import re
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
 
+from .common import awc_header, fetch_awc
 from .metar import KT_PER_KMH, KT_PER_MPS, M_PER_SM, category, decode_wx
+from .wxstore import stored
 
 router = APIRouter()
 
-AWC_URL = "https://aviationweather.gov/api/data/taf"
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
-CACHE_TTL_S = 300
+RECENT_S = 300                # a stored answer younger than this counts as current
 MAX_BINS = 80
-_cache = {}
 
 PERIOD_RE = re.compile(r"(\d{2})(\d{2})/(\d{2})(\d{2})")
 WIND_RE = re.compile(r"(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH)")
@@ -29,6 +23,7 @@ FM_RE = re.compile(r"FM(\d{2})(\d{2})(\d{2})")
 
 
 def parse_time(s):
+    """A time written by the service, in any of its formats, to epoch seconds."""
     if not isinstance(s, str):
         return None
     s = s.strip().replace("Z", "")
@@ -54,6 +49,7 @@ def resolve(day, hour, minute, ref):
 
 
 def empty_state():
+    """Forecast conditions with nothing known yet."""
     return {"wind": None, "visibility_m": None, "visibility_plus": False, "cavok": False,
             "weather": [], "clouds": [], "vv_ft": None, "sky_code": None}
 
@@ -149,6 +145,7 @@ def merge_state(state, e, mode):
 
 
 def finish(state):
+    """Add the ceiling and flight category to a set of conditions."""
     s = dict(state)
     cands = [(c["base_ft"], c["cover"]) for c in s["clouds"] if c["cover"] in ("BKN", "OVC") and c["base_ft"] is not None]
     if s["vv_ft"] is not None:
@@ -159,6 +156,7 @@ def finish(state):
 
 
 def parse_taf(raw, valid_from=None, valid_to=None):
+    """Decode a raw TAF: its change groups and the conditions for every hour."""
     toks = raw.replace("=", " ").split()
     amended = "AMD" in toks[:4]
     corrected = "COR" in toks[:4]
@@ -291,41 +289,10 @@ def format_raw(raw):
     return s.replace("\u00a0", " ")
 
 
-@router.get("/api/taf/{code}")
-def get_taf(code: str):
-    icao = code.strip().upper()
-    if not re.fullmatch(r"[A-Z0-9]{4}", icao):
-        raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EDDM.")
-    hit = _cache.get(icao)
-    if hit and time.time() - hit[0] < CACHE_TTL_S:
-        return hit[1]
-
-    url = AWC_URL + "?" + urllib.parse.urlencode({"ids": icao, "format": "json"})
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"aviationweather.gov answered HTTP {e.code}.")
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Could not reach aviationweather.gov: {e}")
-    try:
-        items = json.loads(body) if body.strip() else []        # an empty answer (HTTP 204) means no TAF
-    except ValueError:
-        raise HTTPException(status_code=502, detail="aviationweather.gov returned something that is not JSON.")
-    items = [i for i in (items if isinstance(items, list) else []) if isinstance(i, dict) and i.get("rawTAF")]
-
-    first = items[0] if items else {}
-    data = {
-        "station": {"icao": icao, "name": first.get("name"), "lat": first.get("lat"),
-                    "lon": first.get("lon"), "elev_m": first.get("elev")},
-        "source": {
-            "name": "NOAA Aviation Weather Center, Data API",
-            "url": "https://aviationweather.gov/data/api/",
-            "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        },
-        "available": bool(items), "raw": None, "taf": None,
-    }
+def load(icao):
+    """Download and decode the current TAF of one airport."""
+    items = [i for i in fetch_awc("taf", {"ids": icao}) if i.get("rawTAF")]
+    data = {**awc_header(icao, items), "available": bool(items), "raw": None, "taf": None}
     if items:
         it = max(items, key=lambda i: i.get("validTimeFrom") or 0)
         raw = it["rawTAF"].strip()
@@ -336,7 +303,19 @@ def get_taf(code: str):
             parsed["raw_formatted"] = data["raw"]
             parsed["issue_epoch"] = parse_time(it.get("issueTime")) or parse_time(it.get("bulletinTime")) or parsed["valid_from"]
             data["taf"] = parsed
-    if len(_cache) > 200:
-        _cache.clear()
-    _cache[icao] = (time.time(), data)
     return data
+
+
+def job(icao):
+    """The key in the store and the function that downloads it."""
+    return f"taf:{icao}", lambda: load(icao)
+
+
+@router.get("/api/taf/{code}")
+def get_taf(code: str, fresh: bool = False):
+    """The current TAF of one airport. An outdated answer comes at once; fresh waits for the newest."""
+    icao = code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{4}", icao):
+        raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EDDM.")
+    data, _, outdated = stored(*job(icao), RECENT_S, wait=fresh)
+    return {**data, "outdated": outdated}

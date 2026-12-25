@@ -1,27 +1,27 @@
 """mapdata.py - the airports shown on the Map tab: what is in view, filtered by zoom level.
- 
+
 The idea: when the map is zoomed far out you only want big airports (otherwise
 thousands of dots), and as you zoom in progressively more airfields appear.
 """
 from fastapi import APIRouter
- 
+
 from .db import get_conn
- 
+
 # A router bundles this file's endpoints; main.py attaches it with include_router().
 router = APIRouter()
 # Maximum number of airports returned per request (keeps responses small and the map fast).
 LIMIT = 500
- 
+
 # A piece of SQL used in ORDER BY: turns the airport type into a sort rank,
 # so when the LIMIT cuts the list, the most important airports survive.
 # CASE ... WHEN ... THEN ... ELSE ... END is SQL's "if / elif / else".
 # 0 = large (first), 1 = medium, 2 = everything else.
 RANK = "CASE type WHEN 'large_airport' THEN 0 WHEN 'medium_airport' THEN 1 ELSE 2 END"
- 
- 
+
+
 def _where(zoom: int) -> str:
     """Return the SQL filter text (a WHERE condition) that suits a zoom level.
- 
+
     Lower zoom number = further out. Edit the thresholds (5, 7, 9) or the
     conditions to change which airports appear at which zoom.
     This returns a fixed string chosen by us, never user text, so inserting it
@@ -34,8 +34,8 @@ def _where(zoom: int) -> str:
     if zoom <= 9:    # all large and medium, plus small ones with scheduled service
         return "(type IN ('large_airport', 'medium_airport') OR (type = 'small_airport' AND scheduled_service = 'yes'))"
     return "type IN ('large_airport', 'medium_airport', 'small_airport')"   # zoomed in: everything
- 
- 
+
+
 # Called like: GET /api/map/airports?south=47&north=49&west=10&east=12&zoom=8
 # FastAPI reads the values from the URL and converts them to the annotated types.
 # `zoom: int = 6` means zoom is optional and defaults to 6.

@@ -8,19 +8,17 @@ import gzip
 import math
 import re
 import time
-import urllib.request
 
 from fastapi import APIRouter, HTTPException
 
+from .common import KM_PER_NM, compass_point, distance_km, fetch
 from .db import get_conn
 
 router = APIRouter()
 
 CACHE_URL = "https://aviationweather.gov/data/cache/tafs.cache.xml.gz"
-USER_AGENT = "aviation-stack-learning/0.1 (personal home-lab project)"
 LIST_TTL_S = 1800
 RADII_KM = [150, 300, 600, 1200, 2500]      # widen the search until enough airports are found
-DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 _taf_set = {"at": 0.0, "ids": set()}
 
 
@@ -30,9 +28,7 @@ def taf_stations():
     if _taf_set["ids"] and now - _taf_set["at"] < LIST_TTL_S:
         return _taf_set["ids"]
     try:
-        req = urllib.request.Request(CACHE_URL, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=40) as resp:
-            blob = resp.read()
+        blob = fetch(CACHE_URL, timeout=40)
     except Exception as e:
         if _taf_set["ids"]:
             return _taf_set["ids"]               # keep using the old list
@@ -55,14 +51,8 @@ def taf_stations():
     return ids
 
 
-def haversine_km(lat1, lon1, lat2, lon2):
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = p2 - p1, math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 6371.0088 * 2 * math.asin(math.sqrt(a))
-
-
 def bearing_deg(lat1, lon1, lat2, lon2):
+    """Direction from the first point to the second, in degrees from north."""
     p1, p2, dl = math.radians(lat1), math.radians(lat2), math.radians(lon2 - lon1)
     y = math.sin(dl) * math.cos(p2)
     x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
@@ -70,14 +60,16 @@ def bearing_deg(lat1, lon1, lat2, lon2):
 
 
 def entry(r, code, dist_km, brg, origin=False):
+    """One airport for the drop-down."""
     return {
         "icao": code, "iata": r["iata_code"], "name": r["name"], "city": r["municipality"],
-        "country": r["iso_country"], "distance_km": round(dist_km, 1), "distance_nm": round(dist_km / 1.852, 1),
-        "bearing": round(brg), "direction": DIRS[round(brg / 45) % 8], "origin": origin,
+        "country": r["iso_country"], "distance_km": round(dist_km, 1), "distance_nm": round(dist_km / KM_PER_NM, 1),
+        "bearing": round(brg), "direction": compass_point(brg), "origin": origin,
     }
 
 
 def search(conn, lat, lon, radius_km, ids, origin_ident):
+    """Airports with a TAF within a radius, nearest first."""
     dlat = radius_km / 110.54
     dlon = radius_km / (111.32 * max(0.2, math.cos(math.radians(lat))))
     rows = conn.execute(
@@ -94,7 +86,7 @@ def search(conn, lat, lon, radius_km, ids, origin_ident):
         code = r["icao_code"] if r["icao_code"] in ids else r["ident"] if r["ident"] in ids else None
         if not code or code in found:
             continue
-        d = haversine_km(lat, lon, r["latitude_deg"], r["longitude_deg"])
+        d = distance_km((lat, lon), (r["latitude_deg"], r["longitude_deg"]))
         if d <= radius_km:
             found[code] = entry(r, code, d, bearing_deg(lat, lon, r["latitude_deg"], r["longitude_deg"]))
     return sorted(found.values(), key=lambda s: s["distance_km"])
@@ -102,6 +94,7 @@ def search(conn, lat, lon, radius_km, ids, origin_ident):
 
 @router.get("/api/taf/near/{code}")
 def taf_near(code: str, limit: int = 10):
+    """The nearest airports with a TAF, after the airport itself if it has one."""
     limit = max(1, min(limit, 30))
     ids = taf_stations()
     q = code.strip().upper()

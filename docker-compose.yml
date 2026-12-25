@@ -5,6 +5,8 @@ services:
     restart: unless-stopped
     environment:
       - DB_PATH=/data/aviation.db
+      - OPENSKY_CLIENT_ID=${OPENSKY_CLIENT_ID:-}          # free OpenSky account, for past flights: put both in .env
+      - OPENSKY_CLIENT_SECRET=${OPENSKY_CLIENT_SECRET:-}
     volumes:
       - ./data:/data              # database persists on the host
       - ./api/app:/srv/app        # dev: edit code on host, container sees it

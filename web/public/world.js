@@ -7,13 +7,15 @@ const FIR_ATTR = 'FIRs &copy; <a href="https://github.com/vatsimnetwork/vatspy-d
 const FIR_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l7-2 5 2.5L21 4v14.5l-6 2-5-2.5-7 2z"/><path d="M10 3v5.5l5 3.5v8.5M3 12.5l7-4M15 12l6-2"/></svg>';
 let firOn = false, firBtn = null, firs = null, firHover = null;
 
+// The FIR button
 function addFirControl() {
-  firBtn = mapButton("map-btn", "Flight information regions (FIRs)", FIR_ICON);
+  firBtn = mapButton("map-btn", "Flight information regions (FIRs)", sketch("icons/fir", FIR_ICON));
   setPressed(firBtn, false);
   firBtn.addEventListener("click", () => setFirs(!firOn));
   addMapControl(firBtn, "topleft");
 }
 
+// Switch the FIRs on or off. They are loaded once
 async function setFirs(on) {
   firOn = on;
   setPressed(firBtn, on);
@@ -34,6 +36,7 @@ async function setFirs(on) {
   }
 }
 
+// Outlines as Leaflet needs them, with a box around each part so that searching is quick
 function prepareFirs(body) {
   return body.firs.map((f) => ({
     ...f,
@@ -42,6 +45,7 @@ function prepareFirs(body) {
   }));
 }
 
+// All FIR outlines and their names
 function drawFirs() {
   mapLayers.firs.clearLayers();
   const style = { renderer: mapLayers.firRenderer, interactive: false, color: dayOn ? FIR_COLOR_NIGHT : FIR_COLOR, weight: 1.4, opacity: 0.85, fillColor: FIR_COLOR, fillOpacity: 0.06 };
@@ -66,6 +70,7 @@ function drawFirLabels() {
   });
 }
 
+// The FIR at a position, or null
 const firAt = ({ lat, lng }) => (firOn && firs
   ? firs.find((f) => f.boxes.some((b) => b.contains([lat, lng])) && ptInGeom([lng, lat], f.geometry)) : null) || null;
 
@@ -87,6 +92,7 @@ function highlightFir(f, latlng) {
   firHover.tip.setLatLng(latlng);
 }
 
+// The FIR in the map's pop-up
 function firRow(f) {
   return `
     <div class="mp-row" style="--c:${FIR_COLOR}">
@@ -98,17 +104,18 @@ function firRow(f) {
 // ---------- Day and night ----------
 const DAY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>';
 const DAY_CELL = 4;                       // pixels per step of the shading, which is then smoothed
-const RAD = Math.PI / 180;
 let dayOn = false, dayBtn = null, dayCanvas = null, dayTimer = null, dayView = null;
 let cities = null;                        // [lat, lon, million people], biggest first
 
+// The day and night button
 function addDayControl() {
-  dayBtn = mapButton("map-btn", "Day and night around the world", DAY_ICON);
+  dayBtn = mapButton("map-btn", "Day and night around the world", sketch("icons/daynight", DAY_ICON));
   setPressed(dayBtn, false);
   dayBtn.addEventListener("click", () => setDaylight(!dayOn));
   addMapControl(dayBtn, "topleft");
 }
 
+// Switch day and night on or off
 function setDaylight(on) {
   if (on === dayOn) return;
   if (on && airOn) setAirspace(false);    // airspace limits how far you can zoom out
@@ -155,9 +162,11 @@ function subsolarPoint(date) {
   return { lat: Math.asin(Math.sin(tilt) * Math.sin(lon)) / RAD, lng: ((((lng + 180) % 360) + 360) % 360) - 180 };
 }
 
+// Sine of the sun's height above the horizon at a place
 const sinSunHeight = (sun, lat, lng) => Math.sin(sun.lat * RAD) * Math.sin(lat * RAD)
   + Math.cos(sun.lat * RAD) * Math.cos(lat * RAD) * Math.cos((lng - sun.lng) * RAD);
 
+// The shading, the city lights and the sun
 function drawDaylight() {
   const { x: w, y: h } = bigMap.getSize();
   if (!dayOn || !w || !h) return;                                           // the Map tab is hidden
@@ -202,6 +211,7 @@ function drawDaylight() {
   setMapNote("day", `Day and night at ${now.toISOString().slice(11, 16)} UTC`);
 }
 
+// Dots for cities where it is dark
 function drawCityLights(ctx, sun, w, h) {
   const zoom = bigMap.getZoom();
   const smallest = zoom < 3 ? 0.8 : zoom < 4 ? 0.5 : 0;                     // million people: fewer dots when zoomed out
@@ -230,6 +240,7 @@ function drawCityLights(ctx, sun, w, h) {
   ctx.globalAlpha = 1;
 }
 
+// The sun, where it is overhead
 function drawSun(ctx, sun, w) {
   const p = bigMap.latLngToContainerPoint([sun.lat, sun.lng]);
   if (p.x < 0 || p.x > w) return;

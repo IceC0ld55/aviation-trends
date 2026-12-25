@@ -1,5 +1,5 @@
 // METAR tab: decoded METAR, runway-aligned wind compass, cloud chart, sun diagram, temperatures.
-// Loaded BEFORE app.js, so this file only defines things. It uses app.js helpers ($, esc, current, currentIcao,
+// Loaded BEFORE app.js, so this file only defines things. It uses app.js helpers (current, currentIcao,
 // activeTab) when its functions run, which is always after app.js has started.
 
 const METAR_TTL_MS = 120000;
@@ -8,35 +8,34 @@ let metarState = { icao: null, status: "idle", error: null, reports: [], station
 
 // Compass style: runway horizontal (false) or north at the top (true). Remembered in this browser.
 const MT_NORTH_KEY = "aviation.northup.v1";
-let mtNorthUp = false;
-try { mtNorthUp = localStorage.getItem(MT_NORTH_KEY) === "1"; } catch (e) { /* private mode */ }
+let mtNorthUp = loadStored(MT_NORTH_KEY, 0) === 1;
 
 const MT_CAT = { VFR: { color: "#2e9d57" }, MVFR: { color: "#2f7de1" }, IFR: { color: "#e04a4a" }, LIFR: { color: "#a233c6" } };
 const MT_CLOUD = { FEW: "#9fd3ff", SCT: "#86d9a0", BKN: "#ffcb6b", OVC: "#ff8f8f", VV: "#c79bff" };
 const MT_OKTAS = { FEW: [1, 2], SCT: [3, 4], BKN: [5, 7], OVC: [8, 8] };
 const MT_SKY = {
-  CAVOK: "CAVOK: no cloud below 5,000 ft",
-  NSC: "No significant cloud",
+  CAVOK: "CAVOK",
+  NSC: "NSC",
   SKC: "Sky clear",
   CLR: "No cloud detected below 12,000 ft",
   NCD: "No cloud detected",
 };
-const MT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // ---------- small helpers ----------
-const mtNum = (n) => Number(n).toLocaleString("en-US");
-const mtPad = (n, w = 2) => String(n).padStart(w, "0");
-const mtDeg = (d) => (d == null ? "—" : mtPad(Math.round(d) % 360 || 360, 3) + "°");
+// Relative humidity in percent from temperature and dew point (Magnus formula)
 const mtRH = (t, td) => (100 * Math.exp((17.625 * td) / (243.04 + td))) / Math.exp((17.625 * t) / (243.04 + t));
 
+// Flight category from the visibility in metres
 function mtVisCat(m) {
   if (m == null) return "VFR";
   return m < 1609 ? "LIFR" : m < 4828 ? "IFR" : m <= 8047 ? "MVFR" : "VFR";
 }
+// Flight category from the ceiling in feet
 function mtCeilCat(ft) {
   if (ft == null) return "VFR";
   return ft < 500 ? "LIFR" : ft < 1000 ? "IFR" : ft <= 3000 ? "MVFR" : "VFR";
 }
+// Visibility as text
 function mtVis(rep) {
   const m = rep.visibility_m;
   if (m == null) return "—";
@@ -47,27 +46,37 @@ function mtVis(rep) {
   }
   return `${Math.round(m / 50) * 50} m`;
 }
+// Time zone of the airport: {name, abbr, offset_minutes}, or null
 function mtTz() {
   return current && current.airport.timezone ? current.airport.timezone : null;
 }
+// A time as HH:MM in a time zone, UTC if none is given
 function mtClockStr(ms, tzName) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: tzName || "UTC", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
 }
+// A report in the drop-down: 24 Dec 18:20Z · METAR
 function mtObsLabel(rep) {
   const d = new Date(rep.obs_epoch * 1000);
-  return `${d.getUTCDate()} ${MT_MONTHS[d.getUTCMonth()]} ${mtPad(d.getUTCHours())}:${mtPad(d.getUTCMinutes())}Z · ${rep.type || "METAR"}`;
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}Z · ${rep.type || "METAR"}`;
 }
+// How old a report is
 function mtAge(rep) {
   const min = Math.round((Date.now() - rep.obs_epoch * 1000) / 60000);
   if (min < 1) return "just now";
   if (min < 60) return `${min} min ago`;
-  if (min < 48 * 60) return `${Math.floor(min / 60)} h ${mtPad(min % 60)} min ago`;
+  if (min < 48 * 60) return `${Math.floor(min / 60)} h ${pad(min % 60)} min ago`;
   return "old report";
 }
+// The sky when there are no layers. NSC reads as CAVOK, except when low visibility or weather would make that wrong
+function mtSkyText(rep) {
+  const good = (rep.visibility_m == null || rep.visibility_m >= 9999) && !(rep.weather || []).length;
+  return MT_SKY[rep.sky_code === "NSC" && good ? "CAVOK" : rep.sky_code] || "No cloud reported";
+}
+// All cloud layers on one line
 function mtCloudSummary(rep) {
-  const parts = (rep.clouds || []).map((c) => `${c.cover}${c.base_ft != null ? " " + mtNum(c.base_ft) : ""}`);
-  if (rep.vv_ft != null) parts.push(`VV ${mtNum(rep.vv_ft)}`);
-  return parts.length ? parts.join(", ") : MT_SKY[rep.sky_code] || "No cloud reported";
+  const parts = (rep.clouds || []).map((c) => `${c.cover}${c.base_ft != null ? " " + fmtNum(c.base_ft) : ""}`);
+  if (rep.vv_ft != null) parts.push(`VV ${fmtNum(rep.vv_ft)}`);
+  return parts.length ? parts.join(", ") : mtSkyText(rep);
 }
 
 // Airfield pressure and altitudes from QNH and the airfield elevation (ISA formulas)
@@ -81,6 +90,7 @@ function mtAtmos(rep) {
   return { qfe, pa, da };
 }
 
+// Wind chill in °C (Canadian and US formula), or null when it does not apply
 function mtWindChill(t, kt) {
   const v = kt * 1.852;
   if (t == null || t > 10 || v <= 4.8) return null;
@@ -106,10 +116,10 @@ function mtCarb(t, td, wxs) {
 }
 
 // ---------- runways and wind components ----------
-function mtRunwayEnds() {
+// Both ends of every runway: [{ident, opp, hdg, approx}]
+function mtRunwayEnds(runways) {
   const out = [];
-  if (!current) return out;
-  current.runways.forEach((r) => {
+  runways.forEach((r) => {
     [["le", "he"], ["he", "le"]].forEach(([a, b]) => {
       const ident = r[`${a}_ident`];
       if (!ident) return;
@@ -127,16 +137,17 @@ function mtRunwayEnds() {
   return out;
 }
 
+// Head- and crosswind for a runway heading: {rel, hour, side, hw, cw, gust}. A negative hw is a tailwind
 function mtComponents(w, hdg) {
   if (!w || w.dir == null || !w.speed_kt) return null;
   const rel = ((w.dir - hdg + 540) % 360) - 180;      // wind direction relative to the nose: + from the right
-  const rad = (rel * Math.PI) / 180;
-  const calc = (s) => ({ hw: s * Math.cos(rad), cw: Math.abs(s * Math.sin(rad)) });
+  const calc = (s) => ({ hw: s * Math.cos(rel * RAD), cw: Math.abs(s * Math.sin(rel * RAD)) });
   const hour = ((Math.round(rel / 30) % 12) + 12) % 12 || 12;
   return { rel, hour, side: rel > 0 ? "right" : "left", ...calc(w.speed_kt), gust: w.gust_kt ? calc(w.gust_kt) : null };
 }
 
-function mtPickEnd(ends, rep) {
+// The runway end to show: the one asked for (wanted), else the one with the most headwind (best)
+function mtPickEnd(ends, rep, wanted) {
   if (!ends.length) return { end: null, best: null };
   let best = null;
   const w = rep.wind;
@@ -147,20 +158,21 @@ function mtPickEnd(ends, rep) {
       if (c && c.hw > top) { top = c.hw; best = e.ident; }
     });
   }
-  const chosen = ends.find((e) => e.ident === metarState.rwy) || ends.find((e) => e.ident === best) || ends[0];
+  const chosen = ends.find((e) => e.ident === wanted) || ends.find((e) => e.ident === best) || ends[0];
   return { end: chosen, best };
 }
 
-// ---------- compass: runway horizontal, or north at the top ----------
-function mtCompass(w, end) {
+// ---------- compass ----------
+// The runway is horizontal, or with northUp the north is at the top
+function mtCompass(w, end, northUp) {
   const S = 340, c = S / 2, R = 128;
-  const H = end && !mtNorthUp ? end.hdg : 90;      // the heading that points to the right of the picture (90 = north up)
+  const H = end && !northUp ? end.hdg : 90;      // the heading that points to the right of the picture (90 = north up)
   const f = (n) => n.toFixed(1);
   const pt = (b, r) => {
-    const a = ((b - H) * Math.PI) / 180;   // screen angle, clockwise from "right"
+    const a = (b - H) * RAD;   // screen angle, clockwise from "right"
     return [c + r * Math.cos(a), c + r * Math.sin(a)];
   };
-  let s = `<svg viewBox="24 24 ${S - 48} ${S - 48}" class="mt-cmp" role="img" aria-label="Wind compared with the runway">`;
+  let s = `<svg viewBox="28 28 ${S - 56} ${S - 56}" class="mt-cmp" role="img" aria-label="Wind compared with the runway">`;
   s += `<circle cx="${c}" cy="${c}" r="${R}" class="cmp-ring"/>`;
   for (let b = 0; b < 360; b += 10) {
     const major = b % 30 === 0;
@@ -169,7 +181,7 @@ function mtCompass(w, end) {
     if (major) {
       const letter = { 0: "N", 90: "E", 180: "S", 270: "W" }[b];
       const [tx, ty] = pt(b, R - 29);
-      s += `<text x="${f(tx)}" y="${f(ty)}" class="cmp-lbl${letter ? " cardinal" : ""}">${letter || mtPad(b / 10)}</text>`;
+      s += `<text x="${f(tx)}" y="${f(ty)}" class="cmp-lbl${letter ? " cardinal" : ""}">${letter || pad(b / 10)}</text>`;
     }
   }
   if (w && w.var_from != null && w.var_to != null) {   // variable wind sector, clockwise from var_from to var_to
@@ -177,13 +189,13 @@ function mtCompass(w, end) {
     const span = (w.var_to - w.var_from + 360) % 360;
     s += `<path d="M${f(x1)} ${f(y1)} A${R + 9} ${R + 9} 0 ${span > 180 ? 1 : 0} 1 ${f(x2)} ${f(y2)}" class="cmp-var"/>`;
   }
-  const RL = 174, RW = 34;                           // runway length and width
+  const RL = 174, RW = 18;                           // runway length and width
   if (end) {
     s += `<g transform="rotate(${f(end.hdg - H)} ${c} ${c})"><rect x="${c - RL / 2}" y="${c - RW / 2}" width="${RL}" height="${RW}" rx="2" class="rwy-body"/>
       <line x1="${c - RL / 2 + 40}" y1="${c}" x2="${c + RL / 2 - 40}" y2="${c}" class="rwy-cl"/></g>`;
   }
   if (w && w.dir != null && w.speed_kt) {
-    const a = ((w.dir - H) * Math.PI) / 180;
+    const a = (w.dir - H) * RAD;
     const ux = Math.cos(a), uy = Math.sin(a);          // towards where the wind comes FROM
     const arrow = (v, cls) => {
       const L = Math.min(2 * (R - 20), 34 + v * 6);
@@ -197,79 +209,101 @@ function mtCompass(w, end) {
     if (w.gust_kt && w.gust_kt > w.speed_kt) s += arrow(w.gust_kt, "cmp-gust");
     s += arrow(w.speed_kt, "cmp-wind");
   }
-  if (end) {                                         // runway numbers go on last, upright, so the arrow never hides them
+  if (end) {                                         // runway numbers go on last, so the arrow never hides them. They lie along the runway
+    const turn = ((end.hdg - H + 540) % 360) - 180, lie = Math.abs(turn) > 90 ? turn - 180 : turn;   // never upside down
     [[end.hdg + 180, end.ident], [end.hdg, end.opp]].forEach(([b, ident]) => {
       const [tx, ty] = pt(b, RL / 2 - 20);
-      s += `<text x="${f(tx)}" y="${f(ty)}" class="rwy-id">${esc(ident)}</text>`;
+      s += `<text x="${f(tx)}" y="${f(ty)}" class="rwy-id" transform="rotate(${f(lie)} ${f(tx)} ${f(ty)})">${esc(ident)}</text>`;
     });
   }
   return s + "</svg>";
 }
 
+// The same wind on a clock face, with the aircraft in the middle: 12 o'clock is straight ahead
 function mtClock(comp) {
   const S = 112, c = S / 2, R = 44, f = (n) => n.toFixed(1);
   let s = `<svg viewBox="0 0 ${S} ${S}" class="mt-clock" role="img" aria-label="Wind direction as a clock position">`;
   s += `<circle cx="${c}" cy="${c}" r="${R}" class="clk-ring"/>`;
   for (let h = 1; h <= 12; h++) {
-    const a = ((h * 30 - 90) * Math.PI) / 180, major = h % 3 === 0, r2 = R - (major ? 8 : 4);
+    const a = (h * 30 - 90) * RAD, major = h % 3 === 0, r2 = R - (major ? 8 : 4);
     s += `<line x1="${f(c + R * Math.cos(a))}" y1="${f(c + R * Math.sin(a))}" x2="${f(c + r2 * Math.cos(a))}" y2="${f(c + r2 * Math.sin(a))}" class="clk-tick"/>`;
     if (major) s += `<text x="${f(c + (R - 17) * Math.cos(a))}" y="${f(c + (R - 17) * Math.sin(a))}" class="clk-num">${h}</text>`;
   }
   s += `<path d="M${c} ${c - 13} L${c + 7} ${c + 9} L${c} ${c + 5} L${c - 7} ${c + 9}Z" class="clk-plane"/>`;
   if (comp) {
-    const a = ((comp.rel - 90) * Math.PI) / 180;      // 12 o'clock = straight ahead
+    const a = (comp.rel - 90) * RAD;      // 12 o'clock = straight ahead
     s += `<line x1="${f(c + 15 * Math.cos(a))}" y1="${f(c + 15 * Math.sin(a))}" x2="${f(c + (R - 4) * Math.cos(a))}" y2="${f(c + (R - 4) * Math.sin(a))}" class="clk-hand"/>`;
     s += `<circle cx="${f(c + (R - 2) * Math.cos(a))}" cy="${f(c + (R - 2) * Math.sin(a))}" r="5" class="clk-dot"/>`;
   }
   return s + "</svg>";
 }
 
+// The wind in a few words
+function mtWindText(w) {
+  if (w.calm) return "Calm";
+  const gust = w.gust_kt ? `, gusting ${w.gust_kt} kt` : "";
+  if (w.variable) return `Variable at ${w.speed_kt} kt${gust}`;
+  return w.dir == null ? "Wind not reported" : `${fmtDeg(w.dir)} at ${w.speed_kt} kt${gust}`;
+}
+
+// The card with the compass on the left; beside it the wind components, the clock and the runway buttons
 function mtWindCard(rep, ends, end, best) {
   const w = rep.wind || {};
   const comp = end ? mtComponents(w, end.hdg) : null;
-  let cap;
-  if (w.calm) cap = "Calm";
-  else if (w.variable) cap = `Variable at ${w.speed_kt} kt`;
-  else if (w.dir == null) cap = "Wind not reported";
-  else cap = `Wind ${mtDeg(w.dir)} at ${w.speed_kt} kt${w.gust_kt ? `, gusting ${w.gust_kt} kt` : ""}`;
-
-  let side;
+  let parts;
   if (!end) {
-    side = `<p class="muted">No runway data for this airport, so no wind components can be worked out.</p>`;
+    parts = `<p class="muted">No runway data for this airport, so no wind components can be worked out.</p>`;
+  } else if (!comp) {
+    parts = `<p class="muted">${w.calm ? "No crosswind or headwind." : "No usable wind direction, so no components."}</p>`;
   } else {
-    const head = `<div class="mt-rwyname">Runway ${esc(end.ident)} · ${mtDeg(end.hdg)} true${end.approx ? " (approx., from the runway number)" : ""}</div>`;
-    if (!comp) {
-      side = head + `<p class="muted">${w.calm ? "Calm wind: no crosswind or headwind." : "No usable wind direction, so no components."}</p>`;
-    } else {
-      const cw = Math.round(comp.cw), hw = Math.round(comp.hw), tail = hw < 0;
-      const gust = comp.gust
-        ? `<p class="mt-gustline">In gusts: CW ${Math.round(comp.gust.cw)} kt · ${comp.gust.hw < 0 ? "TW" : "HW"} ${Math.abs(Math.round(comp.gust.hw))} kt</p>`
-        : "";
-      side = head + `
-        <div class="mt-comp-row"><span class="mt-k">CW</span><span class="mt-v">${cw} kt</span><span class="mt-s">${cw === 0 ? "none" : comp.side === "right" ? "from the right" : "from the left"}</span></div>
-        <div class="mt-comp-row${tail ? " tail" : ""}"><span class="mt-k">${tail ? "TW" : "HW"}</span><span class="mt-v">${Math.abs(hw)} kt</span><span class="mt-s">${tail ? "tailwind" : "headwind"}</span></div>
-        ${gust}
-        <div class="mt-clockbox" title="Clock rule: 1 o'clock is about half the wind as crosswind, 2 o'clock roughly 90%, 3 o'clock all of it.">${mtClock(comp)}<div class="mt-clocktxt">Wind from your <b>${comp.hour} o'clock</b></div></div>`;
-    }
+    // One component: CW, HW or TW, in steady wind and in gusts
+    const row = (key, name, kt, gustKt) => `
+      <div class="mt-comp-row${key === "TW" ? " tail" : ""}" title="${name}"><span class="mt-k">${key}</span><span class="mt-v">${Math.abs(Math.round(kt))} kt</span>
+        ${gustKt == null ? "" : `<span class="mt-gust">gusts ${Math.abs(Math.round(gustKt))} kt</span>`}</div>`;
+    const tail = Math.round(comp.hw) < 0, gust = comp.gust || {};
+    parts = `
+      <div class="mt-parts">
+        <div>${row("CW", "Crosswind", comp.cw, gust.cw)}${row(tail ? "TW" : "HW", tail ? "Tailwind" : "Headwind", comp.hw, gust.hw)}</div>
+        <div class="mt-clockbox" title="Clock rule: 1 o'clock is about half the wind as crosswind, 2 o'clock roughly 90%, 3 o'clock all of it.">
+          ${mtClock(comp)}<div class="mt-clocktxt">Wind from your ${comp.hour} o'clock</div></div>
+      </div>`;
   }
   const buttons = ends.map((e) =>
-    `<button type="button" class="mt-rwybtn${end && e.ident === end.ident ? " active" : ""}" data-mt-rwy="${esc(e.ident)}">${esc(e.ident)}${e.ident === best ? " ★" : ""}</button>`).join("");
+    `<button type="button" class="mt-rwybtn${end && e.ident === end.ident ? " active" : ""}" data-mt-rwy="${esc(e.ident)}"${e.ident === best ? ' title="Most headwind"' : ""}>${esc(e.ident)}${e.ident === best ? " ★" : ""}</button>`).join("");
   return `
     <div class="card">
       <h2>Wind and runway</h2>
       <div class="mt-wind-body">
         <div class="mt-cmp-wrap">
           <button type="button" class="mt-north${mtNorthUp ? " active" : ""}" data-mt-north aria-pressed="${mtNorthUp}" title="${mtNorthUp ? "Turn the dial so the runway is horizontal" : "Turn the dial so north is at the top"}"><svg viewBox="0 0 12 14" aria-hidden="true"><path d="M6 1L11 13L6 10L1 13Z"/></svg>North</button>
-          ${mtCompass(w, end)}<div class="mt-cmp-cap">${esc(cap)}</div></div>
-        <div class="mt-comp">${side}</div>
+          ${mtCompass(w, end, mtNorthUp)}
+        </div>
+        <div class="mt-comp">
+          <div><div class="mt-windtext">${esc(mtWindText(w))}</div>
+            ${end ? `<div class="muted">Runway ${esc(end.ident)} · ${fmtDeg(end.hdg)} true${end.approx ? " (from the runway number)" : ""}</div>` : ""}</div>
+          ${parts}
+          <div class="mt-rwys">${buttons}</div>
+        </div>
       </div>
-      ${ends.length ? `<div class="mt-rwys">${buttons}<span class="muted note">★ most headwind</span></div>` : ""}
+    </div>`;
+}
+
+// The weather at a glance, for the map's airport panel and the Saved page
+function mtConditions(rep) {
+  const dot = (cat) => `<i style="background:${MT_CAT[cat].color}"></i>`;
+  return `
+    <div class="cond">
+      <span class="cond-cat" style="background:${(MT_CAT[rep.flight_category] || MT_CAT.VFR).color}">${esc(rep.flight_category)}</span>
+      <div class="cond-lim"><span title="Visibility">${dot(mtVisCat(rep.visibility_m))}${esc(mtVis(rep))}</span>
+        <span title="Ceiling">${dot(mtCeilCat(rep.ceiling_ft))}${rep.ceiling_ft != null ? `${fmtNum(rep.ceiling_ft)} ft` : "None"}</span></div>
+      <span class="cond-ico" title="${esc(tfWxLine(rep))}">${tfIcon(tfIconKind(rep))}</span>
+      <b class="cond-temp">${rep.temp_c != null ? `${rep.temp_c} °C` : "—"}</b>
     </div>`;
 }
 
 // ---------- cloud chart: one cloud per okta ----------
 function mtCloudChart(rep) {
-  const W = 640, H = 340, L = 64, R = 116, T = 30, B = 20;
+  const W = 640, H = 280, L = 64, R = 116, T = 30, B = 10;
   const pw = W - L - R, ph = H - T - B;
   const layers = (rep.clouds || []).filter((c) => c.base_ft != null && MT_OKTAS[c.cover]);
   const vv = rep.vv_ft != null ? rep.vv_ft : null;
@@ -284,17 +318,18 @@ function mtCloudChart(rep) {
   const ceilLayer = layers.filter((c) => c.cover === "BKN" || c.cover === "OVC").sort((p, q) => p.base_ft - q.base_ft)[0];
   const chips = [];
 
+  const ownCloud = sketchUrl("weather/okta");
   let s = `<svg viewBox="0 0 ${W} ${H}" class="mt-chart" role="img" aria-label="Cloud layers above the airfield">
-    <defs><symbol id="mt-cloud-sym" viewBox="0 0 60 36"><circle cx="17" cy="25" r="10"/><circle cx="30" cy="17" r="14"/><circle cx="44" cy="24" r="11"/><rect x="10" y="24" width="42" height="12" rx="6"/></symbol></defs>`;
+    <defs><symbol id="mt-cloud-sym" viewBox="0 0 60 36">${ownCloud ? `<image href="${ownCloud}" width="60" height="36"/>` : `<circle cx="17" cy="25" r="10"/><circle cx="30" cy="17" r="14"/><circle cx="44" cy="24" r="11"/><rect x="10" y="24" width="42" height="12" rx="6"/>`}</symbol></defs>`;
   for (let ft = 0; ft <= maxFt; ft += step) {
-    s += `<line x1="${L}" y1="${f(y(ft))}" x2="${L + pw}" y2="${f(y(ft))}" class="mt-gl"/><text x="${L - 8}" y="${f(y(ft))}" class="mt-ax" text-anchor="end">${mtNum(ft)}</text>`;
+    s += `<line x1="${L}" y1="${f(y(ft))}" x2="${L + pw}" y2="${f(y(ft))}" class="mt-gl"/><text x="${L - 8}" y="${f(y(ft))}" class="mt-ax" text-anchor="end">${fmtNum(ft)}</text>`;
   }
   s += `<text x="${L - 8}" y="${T - 18}" class="mt-ax" text-anchor="end">ft</text>`;
   s += `<rect x="${L}" y="${f(y(0))}" width="${pw}" height="6" class="mt-ground"/>`;
 
   if (vv != null) {
     s += `<rect x="${L}" y="${f(y(vv))}" width="${pw}" height="${f(y(0) - y(vv))}" class="mt-vv"/>`;
-    chips.push({ y: y(vv), col: MT_CLOUD.VV, text: `VV ${mtNum(vv)}` });
+    chips.push({ y: y(vv), col: MT_CLOUD.VV, text: `VV ${fmtNum(vv)}` });
   }
   const sw = pw / 8, cw = Math.min(sw - 3, 58), ch = cw * 0.6;
   [...layers].sort((p, q) => q.base_ft - p.base_ft).forEach((c) => {     // highest first, so lower layers draw on top
@@ -304,7 +339,7 @@ function mtCloudChart(rep) {
       const x = L + i * sw + (sw - cw) / 2;
       s += `<use href="#mt-cloud-sym" x="${f(x)}" y="${f(yb - ch)}" width="${f(cw)}" height="${f(ch)}" fill="${col}" class="mt-cloud${i >= lo ? " faint" : ""}"/>`;
     }
-    chips.push({ y: yb, col, text: `${c.cover} ${mtNum(c.base_ft)}${c.type ? " " + c.type : ""}` });
+    chips.push({ y: yb, col, text: `${c.cover} ${fmtNum(c.base_ft)}${c.type ? " " + c.type : ""}` });
   });
   chips.sort((p, q) => p.y - q.y);
   for (let i = 1; i < chips.length; i++) if (chips[i].y - chips[i - 1].y < 20) chips[i].y = chips[i - 1].y + 20;
@@ -314,28 +349,35 @@ function mtCloudChart(rep) {
     s += `<rect x="${f(W - w - 2)}" y="${f(c.y - 9)}" width="${f(w)}" height="18" rx="9" fill="${c.col}"/><text x="${f(W - w / 2 - 2)}" y="${f(c.y)}" class="mt-chip">${esc(c.text)}</text>`;
   });
   if (!anyLayer) {
-    s += `<text x="${L + pw / 2}" y="${f(T + ph / 2)}" class="mt-empty" text-anchor="middle">${esc(MT_SKY[rep.sky_code] || "No cloud reported")}</text>`;
+    s += `<text x="${L + pw / 2}" y="${f(T + ph / 2)}" class="mt-empty">${esc(mtSkyText(rep))}</text>`;
   }
   return s + "</svg>";
 }
 
+// What the colours in the chart mean
+const mtCloudLegend = () => [["FEW", "1–2"], ["SCT", "3–4"], ["BKN", "5–7"], ["OVC", "8 oktas"]]
+  .map(([k, v]) => `<span class="mt-leg"><i style="background:${MT_CLOUD[k]}"></i>${k} ${v}</span>`).join("");
+
+// The chart with its legend, which is centred below the plot itself
+const mtClouds = (rep) => `<div class="mt-clouds">${mtCloudChart(rep)}<div class="mt-legend">${mtCloudLegend()}</div></div>`;
+
 // ---------- sun (SunCalc algorithm) ----------
 const MT_SUN = (() => {
-  const rad = Math.PI / 180, DAY = 86400000, J1970 = 2440588, J2000 = 2451545, J0 = 0.0009, E = rad * 23.4397;
+  const DAY = 86400000, J1970 = 2440588, J2000 = 2451545, J0 = 0.0009, E = RAD * 23.4397;
   const toJ = (ms) => ms / DAY - 0.5 + J1970;
   const fromJ = (j) => (j + 0.5 - J1970) * DAY;
   function base(ms, lon) {
-    const lw = rad * -lon, d = toJ(ms) - J2000;
+    const lw = RAD * -lon, d = toJ(ms) - J2000;
     const n = Math.round(d - J0 - lw / (2 * Math.PI));
     const ds = J0 + lw / (2 * Math.PI) + n;
-    const M = rad * (357.5291 + 0.98560028 * ds);
-    const C = rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M));
-    const L = M + C + rad * 102.9372 + Math.PI;
+    const M = RAD * (357.5291 + 0.98560028 * ds);
+    const C = RAD * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M));
+    const L = M + C + RAD * 102.9372 + Math.PI;
     return { lw, n, M, L, dec: Math.asin(Math.sin(E) * Math.sin(L)), jn: J2000 + ds + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L) };
   }
   function times(ms, lat, lon, hDeg) {
-    const b = base(ms, lon), phi = rad * lat;
-    const cosw = (Math.sin(rad * hDeg) - Math.sin(phi) * Math.sin(b.dec)) / (Math.cos(phi) * Math.cos(b.dec));
+    const b = base(ms, lon), phi = RAD * lat;
+    const cosw = (Math.sin(RAD * hDeg) - Math.sin(phi) * Math.sin(b.dec)) / (Math.cos(phi) * Math.cos(b.dec));
     const noon = fromJ(b.jn);
     if (cosw > 1) return { polar: "night", noon, dec: b.dec };
     if (cosw < -1) return { polar: "day", noon, dec: b.dec };
@@ -347,6 +389,7 @@ const MT_SUN = (() => {
   return { times };
 })();
 
+// The sun through the day, with sunrise, sunset and twilight
 function mtSun() {
   const a = current.airport;
   if (a.latitude_deg == null || a.longitude_deg == null) return `<p class="muted">No coordinates for this airport.</p>`;
@@ -362,7 +405,7 @@ function mtSun() {
   const fmt = (ms) => mtClockStr(ms, tzName);
   const dur = (ms) => {
     const min = Math.round(ms / 60000);
-    return `${Math.floor(min / 60)} h ${mtPad(min % 60)} min`;
+    return `${Math.floor(min / 60)} h ${pad(min % 60)} min`;
   };
 
   // A bell curve around solar noon. Its width is chosen so that it crosses the horizon exactly at sunrise and
@@ -390,11 +433,12 @@ function mtSun() {
   let ticks = "";
   for (let h = 0; h <= 24; h += 6) {
     const x = L + (h / 24) * pw, anchor = h === 0 ? "start" : h === 24 ? "end" : "middle";
-    ticks += `<text x="${f1(x)}" y="${H - 14}" class="sun-lbl" text-anchor="${anchor}">${mtPad(h)}:00</text>`;
+    ticks += `<text x="${f1(x)}" y="${H - 14}" class="sun-lbl" text-anchor="${anchor}">${pad(h)}:00</text>`;
   }
   const up = sun.polar ? sun.polar === "day" : now >= sun.rise && now < sun.set;
   const xn = xOf(now), yn = yAt(bell(now));
-  const icon = up
+  const own = sketchUrl(up ? "weather/sun" : "weather/moon");
+  const icon = own ? `<image href="${own}" x="${f1(xn - 19)}" y="${f1(yn - 19)}" width="38" height="38"/>` : up
     ? `<circle cx="${f1(xn)}" cy="${f1(yn)}" r="19" class="sun-halo"/><circle cx="${f1(xn)}" cy="${f1(yn)}" r="9" class="sun-ico"/>`
     : `<circle cx="${f1(xn)}" cy="${f1(yn)}" r="15" class="moon-halo"/><path d="M${f1(xn + 2)} ${f1(yn - 8)}a8 8 0 1 0 6 12a7 7 0 0 1 -6 -12z" class="moon-ico"/>`;
   const svg = `<svg viewBox="0 0 ${W} ${H}" class="mt-chart mt-sun" role="img" aria-label="The sun through the day">
@@ -430,7 +474,7 @@ function mtSun() {
 // ---------- boxes, temperatures, raw METAR, sources ----------
 function mtBoxes(rep) {
   const cat = MT_CAT[rep.flight_category] || MT_CAT.VFR;
-  const reasons = (rep.category_reasons || []).map((r) => (r === "ceiling" ? `Ceiling ${mtNum(rep.ceiling_ft)} ft` : `Visibility ${mtVis(rep)}`));
+  const reasons = (rep.category_reasons || []).map((r) => (r === "ceiling" ? `Ceiling ${fmtNum(rep.ceiling_ft)} ft` : `Visibility ${mtVis(rep)}`));
   const wx = (rep.weather || []).map((x) => x.text);
   const catSub = [...reasons, ...wx].join(" · ") || "No restrictions";
 
@@ -442,9 +486,9 @@ function mtBoxes(rep) {
     const topKt = Math.max(w.speed_kt, w.gust_kt || 0);
     wCol = topKt >= 25 ? MT_CAT.IFR.color : topKt >= 15 ? "#d98a1c" : MT_CAT.VFR.color;
     wVal = `${w.speed_kt} kt`;
-    wSub = (w.variable ? "Variable" : mtDeg(w.dir)) + (w.var_from != null ? ` (${mtDeg(w.var_from)} – ${mtDeg(w.var_to)})` : "") + (w.gust_kt ? ` · gusts ${w.gust_kt} kt` : "");
+    wSub = (w.variable ? "Variable" : fmtDeg(w.dir)) + (w.var_from != null ? ` (${fmtDeg(w.var_from)} – ${fmtDeg(w.var_to)})` : "") + (w.gust_kt ? ` · gusts ${w.gust_kt} kt` : "");
   }
-  const ceilVal = rep.ceiling_ft != null ? `${mtNum(rep.ceiling_ft)} ft` : "None";
+  const ceilVal = rep.ceiling_ft != null ? `${fmtNum(rep.ceiling_ft)} ft` : "None";
   const ceilSub = rep.ceiling_ft != null
     ? `${rep.ceiling_cover === "VV" ? "Vertical visibility" : rep.ceiling_cover + " ceiling"} · ${mtCloudSummary(rep)}`
     : mtCloudSummary(rep);
@@ -461,6 +505,7 @@ function mtBoxes(rep) {
   </div>`;
 }
 
+// The temperature table and the carburettor icing risk
 function mtTemps(rep) {
   const t = rep.temp_c, td = rep.dewpoint_c;
   if (t == null) return `<p class="muted">No temperature in this report.</p>`;
@@ -475,8 +520,8 @@ function mtTemps(rep) {
   rows.push(["Wind chill", wc != null ? `${Math.round(wc)} °C` : "—", wc != null ? "feels like" : "only at 10 °C or colder, with wind"]);
   const atm = mtAtmos(rep);
   if (atm) {
-    rows.push(["Pressure altitude", `${mtNum(Math.round(atm.pa))} ft`, "at the airfield"]);
-    if (atm.da != null) rows.push(["Density altitude", `${mtNum(Math.round(atm.da))} ft`, "at the airfield"]);
+    rows.push(["Pressure altitude", `${fmtNum(atm.pa)} ft`, "at the airfield"]);
+    if (atm.da != null) rows.push(["Density altitude", `${fmtNum(atm.da)} ft`, "at the airfield"]);
   }
   const table = rows.map(([k, v, n]) => `<tr><td>${esc(k)}</td><td class="v">${esc(v)}</td><td class="muted">${esc(n)}</td></tr>`).join("");
   const carb = mtCarb(t, td, rep.weather);
@@ -486,6 +531,7 @@ function mtTemps(rep) {
   return `<div class="mt-temp"><table class="mt-table">${table}</table>${carbHtml}</div>`;
 }
 
+// The original METAR with the ATIS frequency and the NOTAM button
 function mtRawBar(rep) {
   const atis = (current.frequencies || []).filter((f) => (f.type || "").toUpperCase() === "ATIS" && f.frequency_mhz != null);
   const mhz = [...new Set(atis.map((f) => f.frequency_mhz.toFixed(3)))];
@@ -500,6 +546,7 @@ function mtRawBar(rep) {
     </div>`;
 }
 
+// Where the data comes from
 function mtSources() {
   const st = metarState;
   const when = st.source && st.source.retrieved_at
@@ -517,6 +564,7 @@ function mtSources() {
     </div>`;
 }
 
+// The title card with the choice of reports
 function mtHeader(a, st) {
   let right = "";
   if (st.status === "ok") {
@@ -526,20 +574,17 @@ function mtHeader(a, st) {
   return airportHeader(a, right);
 }
 
+// Everything below the title card, for one report
 function mtBody(rep) {
-  const ends = mtRunwayEnds();
-  const { end, best } = mtPickEnd(ends, rep);
-  const legend = [["FEW", "1–2"], ["SCT", "3–4"], ["BKN", "5–7"], ["OVC", "8"]]
-    .map(([k, v]) => `<span class="mt-leg"><i style="background:${MT_CLOUD[k]}"></i>${k} · ${v} oktas</span>`).join("");
+  const ends = mtRunwayEnds(current.runways);
+  const { end, best } = mtPickEnd(ends, rep, metarState.rwy);
   return `
     ${mtBoxes(rep)}
     <div class="mt-grid">
       ${mtWindCard(rep, ends, end, best)}
       <div class="card">
         <h2>Cloud layers</h2>
-        ${mtCloudChart(rep)}
-        <div class="mt-legend">${legend}</div>
-        <p class="muted note">One cloud is one okta. Faint clouds may or may not be there. Heights are above the airfield.</p>
+        ${mtClouds(rep)}
       </div>
     </div>
     <div class="mt-grid">
@@ -549,6 +594,7 @@ function mtBody(rep) {
     ${mtRawBar(rep)}`;
 }
 
+// Draw the tab in its current state
 function renderMetar() {
   const root = $("#metar-root");
   if (!root) return;
@@ -576,34 +622,51 @@ function mtRender() {
 function mtPushWind() {
   const rep = metarState.reports[0];
   const w = rep && rep.wind;
-  setWind(w && (w.calm || w.speed_kt != null) ? { ...w, time: `${mtPad(rep.hour)}:${mtPad(rep.minute)}Z` } : null);
+  setWind(w && (w.calm || w.speed_kt != null) ? { ...w, time: `${pad(rep.hour)}:${pad(rep.minute)}Z` } : null);
 }
 
+// Put new data on screen. The chosen report stays selected
 function mtApply(icao, data, at) {
   if (metarState.icao !== icao) return;              // the user has moved on to another airport
   const st = metarState;
-  const prevEpoch = st.status === "ok" && st.reports[st.selected] ? st.reports[st.selected].obs_epoch : null;
+  const prevEpoch = st.selected > 0 && st.reports[st.selected] ? st.reports[st.selected].obs_epoch : null;
   st.reports = data.reports || [];
   st.station = data.station || null;
   st.source = data.source || null;
   st.fetchedAt = at;
   st.status = st.reports.length ? "ok" : "none";
+  // Stay on an older report that was picked, otherwise move on to the newest
   st.selected = Math.max(0, st.reports.findIndex((r) => r.obs_epoch === prevEpoch));
   st.error = null;
   mtPushWind();
   mtRender();
 }
 
+// The reports of an airport, from the cache if it is recent. force: skip the cache and wait for the newest.
+// onNewer is called later if the answer was an outdated one (see getWeather)
+async function mtFetch(icao, force, onNewer) {
+  const hit = metarCache[icao];
+  if (!force && hit && Date.now() - hit.at < METAR_TTL_MS) return hit;
+  const keep = (data) => (metarCache[icao] = { at: Date.now(), data });
+  return keep(await getWeather(`/api/metar/${encodeURIComponent(icao)}`, force, (data) => { keep(data); if (onNewer) onNewer(metarCache[icao]); }));
+}
+
+// The newest report of any airport. Rejects with a readable message
+async function mtLatest(icao, onNewer) {
+  if (!/^[A-Z]{4}$/.test(icao)) throw new Error("No METAR for this airport.");
+  const { data } = await mtFetch(icao, false, (hit) => { if (onNewer && hit.data.reports[0]) onNewer(hit.data.reports[0]); });
+  if (!data.reports[0]) throw new Error("No METAR in the last 24 hours.");
+  return data.reports[0];
+}
+
+// Load the reports. force: skip the cache; quiet: no "loading" and no error while a good report is showing
 async function mtLoad(icao, force, quiet) {
   const hit = metarCache[icao];
-  if (!force && hit && Date.now() - hit.at < METAR_TTL_MS) { mtApply(icao, hit.data, hit.at); return; }
-  if (!quiet) { metarState.status = "loading"; mtRender(); }
+  const cached = !force && hit && Date.now() - hit.at < METAR_TTL_MS;
+  if (!quiet && !cached) { metarState.status = "loading"; mtRender(); }
   try {
-    const res = await fetch(`/api/metar/${encodeURIComponent(icao)}`);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || res.statusText);
-    metarCache[icao] = { at: Date.now(), data: body };
-    mtApply(icao, body, Date.now());
+    const { data, at } = await mtFetch(icao, force, (newer) => mtApply(icao, newer.data, newer.at));
+    mtApply(icao, data, at);
   } catch (e) {
     if (metarState.icao !== icao) return;
     if (quiet && metarState.status === "ok") return;  // keep showing the last good report
@@ -631,6 +694,7 @@ function metarShown() {
   if (metarState.icao && metarState.status === "ok" && Date.now() - metarState.fetchedAt > 5 * 60000) mtLoad(metarState.icao, true, true);
 }
 
+// Every 30 seconds: update the age, and get new reports after 5 minutes
 function metarTick() {
   if (activeTab !== "metar" && activeTab !== "airport") return;      // the airport map shows the METAR wind
   const st = metarState;
@@ -645,7 +709,7 @@ document.addEventListener("click", (e) => {
   if (rb) { metarState.rwy = rb.dataset.mtRwy; renderMetar(); return; }
   if (e.target.closest("[data-mt-north]")) {
     mtNorthUp = !mtNorthUp;
-    try { localStorage.setItem(MT_NORTH_KEY, mtNorthUp ? "1" : "0"); } catch (err) { /* private mode */ }
+    saveStored(MT_NORTH_KEY, mtNorthUp ? 1 : 0);
     renderMetar();
     return;
   }

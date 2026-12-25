@@ -8,6 +8,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Response
 
+from .common import in_ring
+
 router = APIRouter()
 
 NEAREST_DEG = 1.0             # a place in a gap between outlines gets the closest FIR, if it is this near
@@ -19,15 +21,8 @@ for _f in FIRS:
     _f["bbox"] = (min(_xs), min(_ys), max(_xs), max(_ys))
 
 
-def _in_ring(x, y, ring):
-    inside = False
-    for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
-        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
-            inside = not inside
-    return inside
-
-
 def _edge_distance(x, y, ring):
+    """Distance in degrees from a point to the nearest edge of an outline."""
     k = math.cos(math.radians(y))       # degrees of longitude are shorter away from the equator
     best = math.inf
     for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
@@ -46,7 +41,7 @@ def find_fir(lat, lon):
     for f in FIRS:
         west, south, east, north = f["bbox"]
         if west <= lon <= east and south <= lat <= north and any(
-                _in_ring(lon, lat, p[0]) and not any(_in_ring(lon, lat, hole) for hole in p[1:]) for p in f["polygons"]):
+                in_ring(lon, lat, p[0]) and not any(in_ring(lon, lat, hole) for hole in p[1:]) for p in f["polygons"]):
             return f
     for f in FIRS:
         west, south, east, north = f["bbox"]
@@ -60,4 +55,5 @@ def find_fir(lat, lon):
 
 @router.get("/api/map/firs")
 def map_firs():
+    """All outlines. They hardly ever change, so the browser may keep them for a day."""
     return Response(_TEXT, media_type="application/json", headers={"Cache-Control": "max-age=86400"})
