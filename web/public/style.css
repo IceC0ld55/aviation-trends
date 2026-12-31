@@ -352,10 +352,16 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .mt-age { color: var(--muted); font-size: 0.9rem; white-space: nowrap; }
 .mt-obs select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem 0.6rem; font: inherit; font-size: 0.9rem; }
 
-.mt-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
+.mt-boxes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 1150px) { .mt-boxes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .mt-boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+button.mt-box { position: relative; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+button.mt-box:hover, button.mt-box:focus-visible { border-color: var(--accent); outline: none; }
+.mt-sub b { color: var(--text); font-size: 1.05rem; font-weight: 700; }
+button.mt-box:hover { filter: brightness(1.12); }
 .mt-box { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; text-align: center; }
 .mt-val { display: flex; align-items: center; justify-content: center; min-height: 3.6rem; padding: 0.4rem 0.5rem; font-size: 1.7rem; font-weight: 700; line-height: 1; color: #fff; }
-.mt-sub { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 3.4rem; padding: 0.5rem 0.7rem; color: var(--muted); font-size: 0.85rem; line-height: 1.35; }
+.mt-sub { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.15rem; min-height: 3.9rem; padding: 0.5rem 0.7rem; color: var(--muted); font-size: 0.85rem; line-height: 1.35; }
 
 .mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: stretch; }
 .mt-grid > .card { display: flex; flex-direction: column; }
@@ -646,4 +652,57 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
   .fl-route { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.35rem 0.75rem; }
   .fl-route .fl-mid { grid-row: 2; }
   .sp-row { grid-template-columns: 7.6rem minmax(0, 1fr) 4.4rem; }
+}
+
+/* ---------- METAR tab: trend pop-up ---------- */
+.tr-pop { width: min(1040px, calc(100vw - 2rem)); }
+.tr-bar { display: flex; align-items: center; gap: 0.8rem; padding: 0.7rem 1.1rem; color: #fff; }      /* the background is the colour of the card */
+.tr-bar > b, .tr-bar select { font: inherit; font-size: 1.3rem; font-weight: 700; color: inherit; }
+.tr-bar select { appearance: none; field-sizing: content; margin: 0 -0.35rem; padding: 0.15rem 0.35rem; background: none; border: none; border-radius: 6px; outline: none; cursor: pointer; transition: background 0.15s; }
+.tr-bar select:hover, .tr-bar select:focus-visible { background: rgba(127,127,127,0.35); }
+.tr-bar option { background: var(--panel); color: var(--text); font-size: 1rem; }
+.tr-pipe { font-size: 1.3rem; opacity: 0.6; }
+.tr-icao { margin-right: auto; font-size: 1.3rem; font-weight: 600; letter-spacing: 0.04em; }
+.tr-bar .dialog-x, .tr-bar .dialog-x:hover { color: inherit; font-size: 1.9rem; }
+.tr-plot { position: relative; margin-top: 0.8rem; touch-action: pan-y; }
+.tr-plot svg { display: block; width: 100%; outline-offset: 2px; }
+.tr-grid { stroke: var(--line); stroke-width: 1; }
+.tr-axis { stroke: var(--muted); stroke-width: 1; }
+.tr-lbl { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tr-now { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.tr-line { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.tr-line.past { opacity: 0.6; transition: opacity 0.15s; }
+.tr-line.today { stroke: var(--accent); stroke-width: 3; }
+.tr-line.taf { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 0.1 7; }
+.tr-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.tr-plot.lit .tr-line.past { opacity: 0.12; }
+.tr-plot.lit .tr-line.past.on { opacity: 1; stroke-width: 2.5; }
+.tr-cross { stroke: var(--text); stroke-width: 1; opacity: 0.5; }
+.tr-tip { position: absolute; top: 8px; padding: 0.5rem 0.7rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 0.82rem; line-height: 1.5; pointer-events: none; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
+.tr-tip div { display: grid; grid-template-columns: 16px auto 1fr; gap: 0.5rem; align-items: center; }
+.tr-tip div > span:last-child { color: var(--muted); }
+.tr-key { display: inline-block; width: 16px; height: 0; border-top: 2px solid; border-radius: 1px; }
+.tr-key.today { border-top: 3px solid var(--accent); }
+.tr-key.taf { border-top: 3px dotted var(--accent); }
+.tr-legend { display: flex; justify-content: center; gap: 0.4em; margin-top: 0.7rem; white-space: nowrap; }      /* one line: see trFitLegend() */
+.tr-legend > * { flex: none; display: inline-flex; align-items: center; gap: 0.4em; padding: 0.3em 0.5em; }
+.tr-legend .tr-key { width: 1em; }
+.tr-legend.tight { gap: 0.2em; }
+.tr-legend.tight > * { flex-direction: column; padding: 0.4em 0.25em; }
+.tr-legend button { background: var(--bg); border: 1px solid var(--line); border-radius: 0.4em; color: var(--text); font: inherit; cursor: pointer; }
+.tr-legend button:hover { border-color: var(--muted); }
+.tr-legend button[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }
+.tr-foot { display: flex; justify-content: center; align-items: center; gap: 0.4rem; margin-top: 0.9rem; font-size: 0.9rem; }
+.tr-week { padding: 0.45rem 1.1rem; background: none; border: 1px solid var(--muted); border-radius: 999px; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.tr-week:hover { border-color: var(--accent); color: var(--accent); }
+.mt-graph { padding: 0; background: none; border: none; color: inherit; font: inherit; cursor: inherit; }
+.mt-table tr[data-trend] { cursor: pointer; transition: background 0.15s; }
+.mt-table tr[data-trend]:hover, .mt-table tr[data-trend]:focus-within:has(:focus-visible) { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.mt-graph:focus-visible { outline: none; }      /* the whole row lights up */
+.tr-bar .tf-seg { flex: none; }
+.tr-pop .tr-bar .tf-seg { flex-wrap: nowrap; }
+@media (max-width: 560px) {      /* phone: the whole title bar on one line */
+  .tr-bar { gap: 0.45rem; padding: 0.6rem 0.8rem; }
+  .tr-bar > b, .tr-bar select, .tr-pipe, .tr-icao { font-size: 1rem; }
+  .tr-bar .tf-seg button { padding: 0.3rem 0.5rem; font-size: 0.8rem; }
 }

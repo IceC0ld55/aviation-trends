@@ -472,36 +472,57 @@ function mtSun() {
 }
 
 // ---------- boxes, temperatures, raw METAR, sources ----------
+// Pastel blue (cold) to pastel red (hot), neutral at 15 °C: [°C, [red, green, blue]]
+const MT_TEMP_COLORS = [[-15, [127, 168, 236]], [0, [163, 196, 243]], [15, [216, 217, 230]], [25, [243, 192, 182]], [35, [238, 143, 136]]];
+// The background of the temperature card, with dark text because the colours are light
+function mtTempColor(t) {
+  if (t == null) return "var(--line)";
+  const last = MT_TEMP_COLORS.length - 1, c = Math.max(MT_TEMP_COLORS[0][0], Math.min(MT_TEMP_COLORS[last][0], t));
+  const i = Math.min(last - 1, MT_TEMP_COLORS.findLastIndex(([at]) => at <= c));
+  const [[t0, a], [t1, b]] = [MT_TEMP_COLORS[i], MT_TEMP_COLORS[i + 1]], part = (c - t0) / (t1 - t0);
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * part)).join(" ")});color:#14202b`;
+}
+
+// The colour of a card for one report. The title bar of its graph (trend.js) has the same one
+function mtCardColor(rep, kind) {
+  if (kind === "visibility") return MT_CAT[mtVisCat(rep.visibility_m)].color;
+  if (kind === "ceiling") return MT_CAT[mtCeilCat(rep.ceiling_ft)].color;
+  if (["temperature", "dewpoint", "humidity"].includes(kind)) return mtTempColor(rep.temp_c);
+  const w = rep.wind || {};
+  if (kind !== "wind" || w.speed_kt == null) return "var(--line)";
+  const topKt = Math.max(w.speed_kt, w.gust_kt || 0);
+  return topKt >= 25 ? MT_CAT.IFR.color : topKt >= 15 ? "#d98a1c" : MT_CAT.VFR.color;
+}
+
 function mtBoxes(rep) {
   const cat = MT_CAT[rep.flight_category] || MT_CAT.VFR;
-  const reasons = (rep.category_reasons || []).map((r) => (r === "ceiling" ? `Ceiling ${fmtNum(rep.ceiling_ft)} ft` : `Visibility ${mtVis(rep)}`));
   const wx = (rep.weather || []).map((x) => x.text);
-  const catSub = [...reasons, ...wx].join(" · ") || "No restrictions";
+  const catSub = wx.join(" · ") || (rep.flight_category === "VFR" ? "No restrictions" : "No significant weather");
 
   const w = rep.wind || {};
-  let wVal, wSub, wCol;
-  if (w.calm) { wVal = "Calm"; wSub = "0 kt"; wCol = MT_CAT.VFR.color; }
-  else if (w.speed_kt == null) { wVal = "—"; wSub = "not reported"; wCol = "var(--line)"; }
+  let wVal, wDir, wSub = "";
+  if (w.calm) { wVal = "Calm"; wDir = "0 kt"; }
+  else if (w.speed_kt == null) { wVal = "—"; wDir = "Not reported"; }
   else {
-    const topKt = Math.max(w.speed_kt, w.gust_kt || 0);
-    wCol = topKt >= 25 ? MT_CAT.IFR.color : topKt >= 15 ? "#d98a1c" : MT_CAT.VFR.color;
     wVal = `${w.speed_kt} kt`;
-    wSub = (w.variable ? "Variable" : fmtDeg(w.dir)) + (w.var_from != null ? ` (${fmtDeg(w.var_from)} – ${fmtDeg(w.var_to)})` : "") + (w.gust_kt ? ` · gusts ${w.gust_kt} kt` : "");
+    wDir = w.variable ? "Variable" : fmtDeg(w.dir);
+    wSub = [w.var_from != null ? `${fmtDeg(w.var_from)} – ${fmtDeg(w.var_to)}` : "", w.gust_kt ? `gusts ${w.gust_kt} kt` : ""].filter(Boolean).join(" · ");
   }
   const ceilVal = rep.ceiling_ft != null ? `${fmtNum(rep.ceiling_ft)} ft` : "None";
-  const ceilSub = rep.ceiling_ft != null
-    ? `${rep.ceiling_cover === "VV" ? "Vertical visibility" : rep.ceiling_cover + " ceiling"} · ${mtCloudSummary(rep)}`
-    : mtCloudSummary(rep);
-  const atm = mtAtmos(rep);
+  const t = rep.temp_c;
   const qnh = rep.qnh_hpa;
-  const qnhSub = qnh == null ? "QNH not reported" : `QNH${atm ? ` · QFE ${Math.round(atm.qfe)} hPa` : ""} · ${(qnh / 33.8639).toFixed(2)} inHg`;
-  const box = (col, val, sub) => `<div class="mt-box"><div class="mt-val" style="background:${col}">${val}</div><div class="mt-sub">${sub}</div></div>`;
+  // With a trend (see trend.js) the card is a button that opens the graph
+  const box = (col, val, title, sub, trend) => {
+    const inner = `<span class="mt-val" style="background:${col}">${val}</span><span class="mt-sub"><b>${title}</b>${sub ? `<span>${sub}</span>` : ""}</span>`;
+    return trend ? `<button type="button" class="mt-box" data-trend="${trend}" title="Show the trend">${inner}</button>` : `<div class="mt-box">${inner}</div>`;
+  };
   return `<div class="mt-boxes">
     ${box(cat.color, esc(rep.flight_category), esc(catSub))}
-    ${box(wCol, esc(wVal), esc(wSub))}
-    ${box(MT_CAT[mtVisCat(rep.visibility_m)].color, esc(mtVis(rep)), "Visibility")}
-    ${box(MT_CAT[mtCeilCat(rep.ceiling_ft)].color, esc(ceilVal), esc(ceilSub))}
-    ${box("var(--line)", qnh != null ? `${qnh} hPa` : "—", esc(qnhSub))}
+    ${box(mtCardColor(rep, "wind"), esc(wVal), esc(wDir), esc(wSub), "wind")}
+    ${box(mtCardColor(rep, "visibility"), esc(mtVis(rep)), "Visibility", "", "visibility")}
+    ${box(mtCardColor(rep, "ceiling"), esc(ceilVal), "Ceiling", "", "ceiling")}
+    ${box(mtCardColor(rep, "temperature"), t != null ? `${t} °C` : "—", "Temperature", "", "temperature")}
+    ${box(mtCardColor(rep, "qnh"), qnh != null ? `${qnh} hPa` : "—", "QNH", "", "qnh")}
   </div>`;
 }
 
@@ -523,7 +544,9 @@ function mtTemps(rep) {
     rows.push(["Pressure altitude", `${fmtNum(atm.pa)} ft`, "at the airfield"]);
     if (atm.da != null) rows.push(["Density altitude", `${fmtNum(atm.da)} ft`, "at the airfield"]);
   }
-  const table = rows.map(([k, v, n]) => `<tr><td>${esc(k)}</td><td class="v">${esc(v)}</td><td class="muted">${esc(n)}</td></tr>`).join("");
+  const graphs = { Temperature: "temperature", "Dew point": "dewpoint", Humidity: "humidity" };      // these rows open their graph
+  const name = (k) => (graphs[k] ? `<button type="button" class="mt-graph">${esc(k)}</button>` : esc(k));      // a button, for the keyboard
+  const table = rows.map(([k, v, n]) => `<tr${graphs[k] ? ` data-trend="${graphs[k]}" title="Show the trend"` : ""}><td>${name(k)}</td><td class="v">${esc(v)}</td><td class="muted">${esc(n)}</td></tr>`).join("");
   const carb = mtCarb(t, td, rep.weather);
   const carbHtml = `<div class="mt-carb" title="Rule of thumb from temperature, humidity and weather. Not the official CAA/FAA chart.">
       <span class="mt-carb-title">Carb icing risk</span>
@@ -640,6 +663,7 @@ function mtApply(icao, data, at) {
   st.error = null;
   mtPushWind();
   mtRender();
+  trReportsChanged();
 }
 
 // The reports of an airport, from the cache if it is recent. force: skip the cache and wait for the newest.

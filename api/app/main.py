@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo          # knows time zones like "Europe/Berlin"
 from fastapi import FastAPI, HTTPException   # HTTPException = send an error like 404
 from timezonefinder import TimezoneFinder    # coordinates -> time zone name
 
-from . import aircraft, airspace, circuit, firs, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts
+from . import aircraft, airspace, circuit, firs, history, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts
 from .common import AIRPORT_EXTRA
 from .db import get_conn, init_db
 from .wxstore import init_store
@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
     init_db()
     aircraft.init_aircraft()
     init_store()
+    history.init_history()
     tasks = [asyncio.create_task(loop()) for loop in (notam.refresh_loop, prefetch.prefetch_loop, aircraft.record_loop)]
     yield
     for task in tasks:
@@ -184,5 +185,5 @@ def get_airport(code: str):
 
 
 # Each module defines its own `router` (a bundle of endpoints); this attaches them all to the app.
-for module in (aircraft, airspace, circuit, firs, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts):
+for module in (aircraft, airspace, circuit, firs, history, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts):
     app.include_router(module.router)

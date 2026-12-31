@@ -20,6 +20,7 @@ MAX_BINS = 80
 PERIOD_RE = re.compile(r"(\d{2})(\d{2})/(\d{2})(\d{2})")
 WIND_RE = re.compile(r"(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH)")
 FM_RE = re.compile(r"FM(\d{2})(\d{2})(\d{2})")
+TEMP_RE = re.compile(r"T([XN])(M?\d{2})/(\d{2})(\d{2})Z?")      # highest and lowest temperature: TX15/2814Z
 
 
 def parse_time(s):
@@ -272,10 +273,17 @@ def parse_taf(raw, valid_from=None, valid_to=None):
         })
         t = end
 
+    temps = []
+    for t in rest:
+        m = TEMP_RE.fullmatch(t)
+        at = resolve(int(m.group(3)), int(m.group(4)), 0, valid_from) if m else None
+        if at is not None:
+            temps.append({"kind": "max" if m.group(1) == "X" else "min", "at": at, "temp_c": int(m.group(2).replace("M", "-"))})
+
     return {
         "amended": amended, "corrected": corrected, "valid_from": valid_from, "valid_to": valid_to,
         "groups": [{"label": g["label"], "from": g["from"], "to": g["to"]} for g in out],
-        "bins": bins,
+        "bins": bins, "temps": sorted(temps, key=lambda x: x["at"]),
     }
 
 

@@ -1,4 +1,4 @@
-"""prefetch.py - downloads SIGMETs, and the METAR and TAF of saved airports, before anybody asks for them.
+"""prefetch.py - downloads SIGMETs, and the METAR, TAF and past week of saved airports, before anybody asks for them.
 
 At 00:00 UTC and every three hours after that. UK NOTAMs come as one file for all aerodromes: notam.py downloads it
 at the same times.
@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 
-from . import metar, taf, weatheralerts
+from . import history, metar, taf, weatheralerts
 from .db import get_conn
 from .wxstore import SLOT_S, last_slot, log, prune, stored
 
@@ -39,7 +39,7 @@ def _download(jobs):
 
 
 def _airport_jobs(codes):
-    return [job for c in codes for job in (metar.job(c), taf.job(c))]
+    return [job for c in codes for job in (metar.job(c), taf.job(c), history.job(c))]
 
 
 def _round():
