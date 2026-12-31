@@ -77,3 +77,7 @@ browser ── nginx ──┬── static files      web/public   plain JavaSc
 The map uses [Leaflet](https://leafletjs.com). Sun times use the [SunCalc](https://github.com/mourner/suncalc) algorithm.
 
 **For learning and planning only, not for navigation.** Always use official sources before a flight.
+
+## License
+
+The code is under the [MIT License](LICENSE). The data listed above and Leaflet keep their own licenses.
