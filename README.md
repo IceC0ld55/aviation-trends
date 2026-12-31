@@ -14,7 +14,7 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 - **TAF:** an hour-by-hour table, with TEMPO, PROB and BECMG groups shown in the hours they apply to.
 - **Map:** airports, controlled airspace, SIGMETs, FIR outlines, waypoints and the day and night line.
 - **Airports:** runways, frequencies, local time, a runway diagram with taxiways, and suggested VFR circuits.
-- **NOTAMs:** decoded and sorted by how serious they are, for UK aerodromes.
+- **NOTAMs (for UK Airports ONLY):** decoded and sorted by how serious they are.
 
 | Trends | TAF |
 |---|---|
@@ -24,43 +24,66 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 
 ## Run it
 
-You need Docker with Compose. No accounts or API keys are required.
+You need [Docker](https://docs.docker.com/get-docker/) with Compose. No accounts or API keys are required.
 
-```bash
-git clone https://github.com/IceC0ld55/aviation-trends.git
-cd aviation-trends
-docker compose up -d --build
-docker compose exec api python -m app.importer         # airports, runways and frequencies
-docker compose exec api python -m app.airspace gb de   # optional: airspace, by country code
-```
+1. Download the project and start it:
 
-Then open <http://localhost:8080>. For a lighter background map, copy `web/public/config.example.js` to
-`web/public/config.js` and add a CARTO key.
+   ```bash
+   git clone https://github.com/IceC0ld55/aviation-trends.git
+   cd aviation-trends
+   docker compose up -d --build
+   ```
 
-## How it works
+2. Load the airports, runways and frequencies (needed once):
 
-```
-browser ── nginx ──┬── static files      web/public   plain JavaScript, no framework or build step
-                   └── /api ── FastAPI   api/app      one module per subject
-                                 ├── SQLite           airports, airspace, stored weather
-                                 └── free data services
-```
+   ```bash
+   docker compose exec api python -m app.importer
+   ```
 
-- **Own decoders.** METARs and TAFs are parsed from the raw text in `metar.py` and `taf.py`, which keeps the exact
-  visibility and the change groups.
-- **Fast pages, current weather.** Reports are downloaded in advance every three hours (`prefetch.py`). A page shows the
-  stored report at once and swaps in the newest a moment later. If a service is down, the stored report stays, with its
-  time (`wxstore.py`).
-- **Runway geometry.** Taxiways from OpenStreetMap are projected onto each runway to find its exits, and circuits are
-  shaped to avoid built-up areas (`taxiways.py`, `circuit.py`).
+3. Open <http://localhost:8080>.
 
-## Branches
+To show airspace on the map, add the countries you want on the Settings page.
 
-| Branch | For |
-|---|---|
-| `main` | the finished version |
-| `develop` | work that goes into the next version |
-| `feature/...` | one larger change each, merged into `develop` when it is done |
+## Future work
+
+- **Radar:** the Radar tab is a placeholder for now. The plan is a live map of nearby aircraft, and a history of past
+  traffic, for people who run their own ADS-B receiver.
+- **Flight planning:** possible additions are route planning with wind-corrected headings and times, fuel estimates, and
+  the weather and NOTAMs along a route.
+
+Ideas are welcome: open an [issue](https://github.com/IceC0ld55/aviation-trends/issues).
+
+## For collaborators
+
+Bug reports, ideas and pull requests are all welcome. For a larger change, please open an
+[issue](https://github.com/IceC0ld55/aviation-trends/issues) first, so we can agree on the approach.
+
+1. [Fork the repository](https://github.com/IceC0ld55/aviation-trends/fork) on GitHub, then clone your fork:
+
+   ```bash
+   git clone https://github.com/YOUR-USERNAME/aviation-trends.git
+   cd aviation-trends
+   ```
+
+2. Create a branch from `develop`, where new work is collected before it goes into `main`:
+
+   ```bash
+   git switch develop
+   git switch -c feature/my-change
+   ```
+
+3. Start the site as described in [Run it](#run-it) and make your change. The backend (`api/app`, Python with FastAPI)
+   reloads by itself when you save. For the frontend (`web/public`, plain JavaScript with no build step), refresh the page.
+4. Commit, then push the branch to your fork:
+
+   ```bash
+   git push -u origin feature/my-change
+   ```
+
+5. Open a pull request into `develop`. Say what changed and how you tested it, with a screenshot if it is visible.
+
+Never commit `.env` or `web/public/config.js`: they are for your own keys, and Git ignores them. Contributions are
+released under the project's MIT License.
 
 ## Data sources
 
@@ -77,6 +100,10 @@ browser ── nginx ──┬── static files      web/public   plain JavaSc
 The map uses [Leaflet](https://leafletjs.com). Sun times use the [SunCalc](https://github.com/mourner/suncalc) algorithm.
 
 **For learning and planning only, not for navigation.** Always use official sources before a flight.
+
+## Credits
+
+Heavily inspired by [metar-taf.com](https://metar-taf.com/). This is an independent project and is not affiliated with it.
 
 ## License
 
