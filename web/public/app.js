@@ -6,7 +6,7 @@ let current = null;      // last /api/airports response
 // ---------- Tabs, URLs and page chrome ----------
 const AIRPORT_TABS = new Set(["airport", "metar", "taf"]);   // tabs that belong to one airport
 const FIXED_PATHS = { map: "/map", saved: "/saved", radar: "/radar", history: "/radar/history", settings: "/settings" };
-const TAB_TITLES = { map: "Map", airport: "Airport", metar: "METAR", taf: "TAF", radar: "Radar", history: "Radar history", aircraft: "Aircraft", saved: "Saved airports", settings: "Settings" };
+const TAB_TITLES = { map: "Map", airport: "Airport", metar: "METAR", taf: "TAF", radar: "Radar", history: "Radar history", saved: "Saved airports", settings: "Settings" };
 let activeTab = "airport";
 const DEFAULT_AIRPORT = "EDDM";   // opened when an airport page has nothing loaded yet
 let loadSeq = 0;         // lets a newer airport lookup win over an older one still in flight
@@ -37,11 +37,10 @@ function pathFor(tab) {
     const c = currentIcao();
     return c ? `/${tab}/${encodeURIComponent(c)}` : `/${tab}`;
   }
-  if (tab === "aircraft") return aircraft ? `/aircraft/${encodeURIComponent(aircraft.registration)}` : "/aircraft";
   return FIXED_PATHS[tab] || "/map";
 }
 
-// The opposite: which tab, and which airport or aircraft, an address asks for
+// The opposite: which tab, and which airport, an address asks for
 function parsePath(pathname) {
   const seg = pathname.split("/").filter(Boolean).map((x) => {
     try { return decodeURIComponent(x); } catch (e) { return x; }
@@ -49,7 +48,7 @@ function parsePath(pathname) {
   const [a, b] = seg;
   if (!a) return { tab: "airport", code: null };
   if (a === "radar" && b === "history") return { tab: "history", code: null };
-  if (AIRPORT_TABS.has(a) || a === "aircraft") return { tab: a, code: b ? b.toUpperCase() : null };
+  if (AIRPORT_TABS.has(a)) return { tab: a, code: b ? b.toUpperCase() : null };
   if (FIXED_PATHS[a] === `/${a}`) return { tab: a, code: null };
   return { tab: "airport", code: null };
 }
@@ -80,9 +79,9 @@ function setFavicon(kind) {
   link.href = own || "data:image/svg+xml," + encodeURIComponent(FAV[kind] || FAV.plane);
 }
 
-// Brand text (top left), tab title and favicon follow the current page: the airport or the aircraft it shows
+// Brand text (top left), tab title and favicon follow the current page and the airport it shows
 function updateChrome() {
-  const code = AIRPORT_TABS.has(activeTab) ? currentIcao() : activeTab === "aircraft" && aircraft ? aircraft.registration : null;
+  const code = AIRPORT_TABS.has(activeTab) ? currentIcao() : null;
   const brand = $("#brand-text");
   if (brand) brand.textContent = code || "Aviation";
   document.title = [code, TAB_TITLES[activeTab]].filter(Boolean).join(" ") + " · Aviation";
@@ -107,7 +106,6 @@ function showTab(name) {
   if (name === "settings") renderSettings();
   if (name === "metar") metarShown();
   if (name === "taf") tafShown();
-  if (name === "aircraft") aircraftShown();
   if (name === "saved") renderSaved();
   updateChrome();
 }
@@ -443,18 +441,8 @@ async function openAirport(code, tab = "airport") {
   return ok;
 }
 
-// The same for an aircraft: /aircraft/<registration>
-async function openAircraft(reg) {
-  showTab("aircraft");
-  const found = await loadAircraft(reg);
-  if (activeTab !== "aircraft") return found;
-  setUrl(found ? pathFor("aircraft") : `/aircraft/${encodeURIComponent(reg)}`, false);
-  updateChrome();
-  return found;
-}
-
 // ---------- Events: toolbar search ----------
-// The search box takes airports and aircraft. The server says which one it is.
+// The search box takes an ICAO, IATA or local code. The server finds the airport.
 let searchSeq = 0;
 $("#airport-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -465,8 +453,7 @@ $("#airport-form").addEventListener("submit", async (e) => {
     if (my !== searchSeq) return;                    // something else was searched meanwhile
     input.value = "";
     input.blur();
-    if (hit.kind === "aircraft") openAircraft(hit.code);
-    else openAirport(hit.code, AIRPORT_TABS.has(activeTab) ? activeTab : "airport");
+    openAirport(hit.code, AIRPORT_TABS.has(activeTab) ? activeTab : "airport");
   } catch (err) {                                    // keep the text, so it can be corrected
     if (my !== searchSeq) return;
     input.setCustomValidity(err.message);
@@ -526,13 +513,6 @@ document.addEventListener("click", (e) => {
 async function applyRoute() {
   const r = parsePath(location.pathname);
   showTab(r.tab);
-  if (r.tab === "aircraft") {
-    if (r.code && !(aircraft && aircraft.registration === r.code)) await loadAircraft(r.code);
-    if (activeTab !== "aircraft") return;            // left in the meantime
-    if (aircraft) setUrl(pathFor("aircraft"), true); // "/aircraft/grvrm" becomes /aircraft/G-RVRM
-    updateChrome();
-    return;
-  }
   if (!AIRPORT_TABS.has(r.tab)) return;
   const code = r.code || (current ? currentIcao() : DEFAULT_AIRPORT);
   if (!hasCode(code)) {
@@ -546,6 +526,5 @@ window.addEventListener("popstate", applyRoute);
 applyAppearance();
 loadSketches().then(() => {
   applyRoute();
-  watchFlown();
   reportSaved();
 });

@@ -1,7 +1,7 @@
 // Hand-drawn pictures. Files put in the folder web/public/sketches take the place of the drawings in the code.
 // Which name belongs to which place is listed in web/public/sketches/README.md. Loaded after common.js.
 
-const SKETCH_FOLDERS = ["aircraft", "weather", "icons", "pictures"];
+const SKETCH_FOLDERS = ["weather", "icons", "pictures"];
 const SKETCH_FILE = /^(.+)\.(svg|png|webp|avif|jpe?g|gif)$/i;
 const sketchFiles = {};                   // "weather/rain" -> "/sketches/weather/rain.png"
 

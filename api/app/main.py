@@ -2,7 +2,7 @@
 
 This file creates the FastAPI app, defines the two core endpoints
 (/api/health and /api/airports/{code}) and plugs in the other modules
-(one per subject: metar, taf, aircraft, ...) as "routers".
+(one per subject: metar, taf, notam, ...) as "routers".
 
 Mental model: the browser calls a URL -> FastAPI finds the function decorated
 with that URL -> the function returns a dict -> FastAPI turns it into JSON.
@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo          # knows time zones like "Europe/Berlin"
 from fastapi import FastAPI, HTTPException   # HTTPException = send an error like 404
 from timezonefinder import TimezoneFinder    # coordinates -> time zone name
 
-from . import aircraft, airspace, circuit, firs, history, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts
+from . import airspace, circuit, firs, history, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts
 from .common import AIRPORT_EXTRA
 from .db import get_conn, init_db
 from .wxstore import init_store
@@ -29,13 +29,12 @@ async def lifespan(app: FastAPI):
     """Runs code at app startup (before `yield`) and shutdown (after `yield`).
 
     Startup makes sure the database tables exist and starts the background jobs:
-    the three-hourly downloads (weather and UK NOTAMs) and the recording of flights.
+    the three-hourly downloads of weather and UK NOTAMs.
     """
     init_db()
-    aircraft.init_aircraft()
     init_store()
     history.init_history()
-    tasks = [asyncio.create_task(loop()) for loop in (notam.refresh_loop, prefetch.prefetch_loop, aircraft.record_loop)]
+    tasks = [asyncio.create_task(loop()) for loop in (notam.refresh_loop, prefetch.prefetch_loop)]
     yield
     for task in tasks:
         task.cancel()
@@ -96,6 +95,20 @@ def health():
     with get_conn() as conn:
         n = conn.execute("SELECT COUNT(*) FROM airports").fetchone()[0]
     return {"status": "ok", "airports_loaded": n}
+
+
+@app.get("/api/search")
+def search(q: str):
+    """The airport that a code typed into the search box stands for."""
+    code = q.strip().upper()
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT ident, icao_code FROM airports WHERE ident = ? OR icao_code = ? OR iata_code = ?
+               ORDER BY (ident = ?) DESC LIMIT 1""", (code,) * 4,
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"No airport found for '{code}'")
+    return {"code": row["icao_code"] or row["ident"]}
 
 
 # {code} in the URL is a variable; FastAPI passes it in as the `code` argument.
@@ -185,5 +198,5 @@ def get_airport(code: str):
 
 
 # Each module defines its own `router` (a bundle of endpoints); this attaches them all to the app.
-for module in (aircraft, airspace, circuit, firs, history, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts):
+for module in (airspace, circuit, firs, history, mapdata, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts):
     app.include_router(module.router)

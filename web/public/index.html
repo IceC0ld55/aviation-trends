@@ -40,15 +40,12 @@
           <button data-tab="history">History</button>
         </div>
       </div>
-      <div class="nav-item">
-        <button class="nav-main" data-tab="aircraft">Aircraft</button>
-      </div>
     </nav>
 
     <div class="hdr-right">
       <form id="airport-form" role="search" autocomplete="off">
         <svg class="hs-ico" data-sketch="icons/search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
-        <input id="airport-code" type="text" placeholder="Airport or registration" maxlength="10" spellcheck="false" autocapitalize="characters" enterkeyhint="search" aria-label="Search for an airport or an aircraft registration">
+        <input id="airport-code" type="text" placeholder="Airport, e.g. EGLL" maxlength="10" spellcheck="false" autocapitalize="characters" enterkeyhint="search" aria-label="Search for an airport">
       </form>
       <button id="settings-btn" class="cog" type="button" title="Settings" aria-label="Settings">
         <svg data-sketch="icons/settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>
@@ -75,14 +72,12 @@
 
     <section id="tab-radar" class="tab" hidden><div class="card"><span class="page-pic" data-sketch="pictures/radar"></span><p class="soon">Radar is coming soon.</p></div></section>
     <section id="tab-history" class="tab" hidden><div class="card"><span class="page-pic" data-sketch="pictures/history"></span><p class="soon">Radar history is coming soon.</p></div></section>
-    <section id="tab-aircraft" class="tab" hidden><div id="aircraft-root"></div></section>
 
     <section id="tab-settings" class="tab" hidden><div id="settings-root"></div></section>
   </main>
 
   <dialog id="diagram-dialog" class="diagram" aria-label="Runway diagram"></dialog>
   <dialog id="notam-dialog" class="tf-pop nf-pop" aria-label="NOTAMs"></dialog>
-  <dialog id="flight-dialog" class="tf-pop fl-pop" aria-label="Flight in progress"></dialog>
   <dialog id="trend-dialog" class="tf-pop tr-pop" aria-label="Trend"></dialog>
   <dialog id="taf-dialog" class="tf-pop" aria-label="Forecast detail"></dialog>
 
@@ -100,8 +95,6 @@
   <script src="/airport-panel.js"></script>
   <script src="/airport.js"></script>
   <script src="/diagram.js"></script>
-  <script src="/aircraft-shapes.js"></script>
-  <script src="/aircraft.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
