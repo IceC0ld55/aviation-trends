@@ -6,7 +6,7 @@ let panelIdent = null;      // the airport in the panel, or null when it is clos
 // The panel itself, made once and kept inside the map so that it also works in fullscreen
 function panelElement() {
   let el = $("#ap-panel");
-  if (el) return el;
+  if (el) { el.classList.remove("journey"); return el; }
   el = L.DomUtil.create("aside", "ap-panel", bigMap.getContainer());
   el.id = "ap-panel";
   el.inert = true;
@@ -23,6 +23,7 @@ let panelShown = null;
 // The panel has two halves, each covered by a button: the airport leads to its page, the weather to the METAR tab.
 // The star and the cross lie above the button
 async function openPanel(ap) {
+  if (journeyOn) { addStop(ap); return; }
   const el = panelElement(), code = ap.icao || ap.ident;
   resetPanel();
   panelIdent = ap.ident;
@@ -86,6 +87,7 @@ function panelWeather(rep, runways) {
       ${mtConditions(rep)}
       ${mtCompass(w, end, true)}
       <div class="pn-wind">${esc(mtWindText(w))}</div>
+      ${minSign(rep, runways)}
     </div>
     ${panelAge(rep, min)}`;
 }
@@ -109,6 +111,7 @@ function resetPanel() {
 }
 
 function closePanel() {
+  if (journeyOn) { setJourneyMode(false); return; }         // which comes back here
   resetPanel();
   const el = $("#ap-panel");
   if (el) { el.classList.remove("open"); el.inert = true; }

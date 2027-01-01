@@ -1,0 +1,194 @@
+// Personal minimums: the pilot's own limits, and how a METAR or TAF compares with them.
+// The card on the METAR tab shows every check. The airport panel, the Saved page and the journey planner show one sign.
+// Loaded after taf.js and before app.js. It only defines things.
+
+const MIN_KEY = "aviation.minimums.v1";           // kept in this browser only
+// most: the value may not be higher than the limit. Otherwise it may not be lower
+const MIN_LIMITS = [
+  { key: "wind", label: "Wind", unit: "kt", most: true, min: 0, max: 99, step: 1 },
+  { key: "gust", label: "Gusts", unit: "kt", most: true, min: 0, max: 99, step: 1 },
+  { key: "crosswind", label: "Crosswind", unit: "kt", most: true, min: 0, max: 99, step: 1 },
+  { key: "visibility", label: "Visibility", unit: "km", most: false, min: 0.1, max: 10, step: 0.1 },
+  { key: "ceiling", label: "Ceiling", unit: "ft", most: false, min: 100, max: 20000, step: 100 },
+];
+const MIN_HOURS = 12;                             // how far the forecast row looks ahead
+const MIN_TAF_MS = 10 * 60000;
+const minTafs = {};                               // {ICAO code: {at, data}}
+
+// A number inside the allowed range, or null for "do not check this"
+function minNumber(limit, value) {
+  const n = value === "" || value == null ? NaN : Number(value);
+  return n >= limit.min && n <= limit.max ? n : null;
+}
+const minStored = loadStored(MIN_KEY, {});
+const minimums = Object.fromEntries(MIN_LIMITS.map((l) => [l.key, minNumber(l, minStored[l.key])]));
+const minAny = () => MIN_LIMITS.some((l) => minimums[l.key] != null);
+
+// ---------- Comparing ----------
+// The most crosswind to expect on a runway, in knots: gusts count, and so does the whole range of a wind that varies.
+// A variable wind can come from the side, so all of it counts
+function minCrosswind(w, hdg) {
+  const speed = Math.max(w.speed_kt, w.gust_kt || 0);
+  if (w.calm || !speed) return 0;
+  if (w.dir == null) return speed;
+  const dirs = [w.dir];
+  if (w.var_from != null && w.var_to != null) {
+    const span = (w.var_to - w.var_from + 360) % 360;
+    for (let d = 0; d <= span; d += 10) dirs.push(w.var_from + d);
+  }
+  return Math.round(Math.max(...dirs.map((d) => Math.abs(speed * Math.sin((d - hdg) * RAD)))));
+}
+
+// Is the cloud known? An automatic station can leave it out, and that is not the same as a clear sky
+function minCeiling(s) {
+  if (s.ceiling_ft != null) return { value: s.ceiling_ft, text: `${fmtNum(s.ceiling_ft)} ft` };
+  const layers = s.clouds || [];
+  const gap = layers.some((c) => c.base_ft == null && !["FEW", "SCT"].includes(c.cover));      // a layer without a height
+  return (layers.length || s.sky_code || s.cavok) && !gap ? { value: Infinity, text: "None" } : null;
+}
+
+// Compare a report, or one hour of a forecast, with every limit that is set.
+// Gives [{key, label, limit, text, note, ok}]. ok is true, false, or null when the report does not say
+function minChecks(s, runways, wanted) {
+  const w = s.wind || {}, noWind = !w.calm && w.speed_kt == null;
+  const found = {
+    wind: () => (noWind ? null : { value: w.calm ? 0 : w.speed_kt, text: w.calm ? "Calm" : `${w.speed_kt} kt` }),
+    gust: () => (noWind ? null : { value: w.gust_kt || 0, text: w.gust_kt ? `${w.gust_kt} kt` : "None" }),
+    crosswind: () => {
+      const { end } = mtPickEnd(mtRunwayEnds((runways || []).filter((r) => !r.closed)), s, wanted);
+      if (!end) return { value: null, text: "—", note: "no runway data" };
+      if (noWind) return null;
+      const kt = minCrosswind(w, end.hdg);
+      return { value: kt, text: `${kt} kt`, note: `runway ${end.ident}` };
+    },
+    visibility: () => {
+      if (s.visibility_m == null) return null;
+      const short = s.visibility_plus && s.visibility_m < minimums.visibility * 1000;      // "more than 9.7 km" says nothing about 10
+      return { value: short ? null : s.visibility_m / 1000, text: mtVis(s) };
+    },
+    ceiling: () => minCeiling(s),
+  };
+  return MIN_LIMITS.filter((l) => minimums[l.key] != null).map((l) => {
+    const limit = minimums[l.key], got = found[l.key]() || { value: null, text: "—", note: "not reported" };
+    const ok = got.value == null ? null : l.most ? got.value <= limit : got.value >= limit;
+    return { key: l.key, label: l.label, limit: `${l.most ? "max" : "min"} ${fmtLimit(limit)} ${l.unit}`, text: got.text, note: got.note || "", ok };
+  });
+}
+const fmtLimit = (n) => (Number.isInteger(n) ? fmtNum(n) : String(n));
+
+// The outcome of a list of checks. One failure is enough; something unknown never counts as good
+const minResult = (checks) => (checks.some((c) => c.ok === false) ? "out" : checks.some((c) => c.ok == null) ? "unknown" : "in");
+const MIN_MARK = { in: "✓", out: "✕", some: "~", unknown: "?", old: "?" };
+const minNames = (checks, ok) => checks.filter((c) => c.ok === ok).map((c) => c.label.toLowerCase()).join(", ");
+
+// The outcome for a METAR: {state, text}. A report of an hour and a half or older says nothing about now
+function minVerdict(rep, checks) {
+  if (Date.now() / 1000 - rep.obs_epoch >= MT_OLD * 60) return { state: "old", text: "METAR too old to compare" };
+  const state = minResult(checks);
+  return { state, text: {
+    in: "Within your minimums",
+    out: `Outside limits: ${minNames(checks, false)}`,
+    unknown: `Not known: ${minNames(checks, null)}`,
+  }[state] };
+}
+
+// One line for the airport panel and the Saved page, or nothing when no limits are set
+function minSign(rep, runways) {
+  if (!minAny()) return "";
+  const v = minVerdict(rep, minChecks(rep, runways));
+  return `<div class="min-sign ${v.state}" title="${esc(v.text)}"><i class="min-mark">${MIN_MARK[v.state]}</i><span>${esc(v.text)}</span></div>`;
+}
+
+// ---------- The card on the METAR tab ----------
+function minCard(rep, runways, wanted, icao) {
+  if (!minAny()) {
+    return `<div class="card min-card min-empty"><h2>Personal minimums</h2>
+      <span class="muted">Set your own limits, and every report and forecast is compared with them.</span>
+      <button type="button" class="set-btn" data-min-edit>Set limits</button></div>`;
+  }
+  const checks = minChecks(rep, runways, wanted), v = minVerdict(rep, checks);
+  const cell = (c) => {
+    const state = v.state === "old" || c.ok == null ? "unknown" : c.ok ? "in" : "out";
+    return `<div class="min-cell ${state}"><i class="min-mark" title="${{ in: "Within", out: "Outside", unknown: "Not known" }[state]}">${MIN_MARK[state]}</i>
+      <div><span class="muted">${esc(c.label)}${c.note ? ` · ${esc(c.note)}` : ""}</span><div><b>${esc(c.text)}</b> <span class="muted">${esc(c.limit)}</span></div></div></div>`;
+  };
+  return `<div class="card min-card">
+    <div class="card-head"><h2>Personal minimums</h2><span class="min-pill ${v.state}">${esc(v.text)}</span>
+      <button type="button" class="set-btn" data-min-edit>Edit</button></div>
+    <div class="min-cells">${checks.map(cell).join("")}</div>
+    <div id="min-fc" class="min-fc">${minForecast(icao, runways, wanted)}</div>
+  </div>`;
+}
+
+// The coming hours from the TAF. Downloads it if needed, and fills the row in when it is there
+function minForecast(icao, runways, wanted) {
+  const hit = minTafs[icao];
+  if (!hit || Date.now() - hit.at > MIN_TAF_MS) {
+    const show = (data) => {
+      minTafs[icao] = { at: Date.now(), data };
+      const el = $("#min-fc");
+      if (el && metarState.icao === icao) el.innerHTML = minHours(data, current.runways, metarState.rwy);
+    };
+    getWeather(`/api/taf/${encodeURIComponent(icao)}`, false, show).then(show, () => {
+      const el = $("#min-fc");
+      if (!hit && el && metarState.icao === icao) el.innerHTML = '<p class="muted note">The forecast is not available right now.</p>';
+    });
+  }
+  return hit ? minHours(hit.data, runways, wanted) : '<p class="muted note">Loading the forecast…</p>';
+}
+
+// One square for each hour. "some": only a TEMPO, PROB or BECMG group is outside the limits
+function minHours(data, runways, wanted) {
+  const now = Date.now() / 1000;
+  const bins = ((data.taf && data.taf.bins) || []).filter((b) => b.end > now).slice(0, MIN_HOURS);
+  if (!bins.length) return '<p class="muted note">No TAF for this airport, so there is no look ahead.</p>';
+  const hours = bins.map((b) => {
+    const checks = minChecks(b.state, runways, wanted);
+    let state = minResult(checks), why = { out: minNames(checks, false), unknown: `${minNames(checks, null)} not in the TAF` }[state] || "";
+    if (state !== "out") {
+      const group = b.overlays.map((o) => ({ o, bad: minChecks(o.state, runways, wanted).filter((c) => c.ok === false) })).find((x) => x.bad.length);
+      if (group) { state = "some"; why = `${minNames(group.bad, false)} (${group.o.label})`; }
+    }
+    return { state, why, at: `${pad(new Date(b.start * 1000).getUTCHours())}Z` };
+  });
+  const first = hours.find((h) => h.state === "out") || hours.find((h) => h.state === "some") || hours.find((h) => h.state === "unknown");
+  const line = !first ? `Within your minimums for the next ${hours.length} hours`
+    : `${{ out: "Outside from", some: "Possibly outside from", unknown: "Not known from" }[first.state]} ${first.at}: ${first.why}`;
+  const word = { in: "within", out: "outside", some: "possibly outside", unknown: "not known" };
+  return `<div class="min-fc-head"><span class="muted">Forecast (TAF)</span><span>${esc(line)}</span></div>
+    <div class="min-hours">${hours.map((h) => `
+      <div class="min-hour ${h.state}" title="${esc(`${h.at}: ${word[h.state]}${h.why ? `, ${h.why}` : ""}`)}"><span>${h.at}</span><i class="min-mark">${MIN_MARK[h.state]}</i></div>`).join("")}</div>`;
+}
+
+// ---------- The window where the limits are set ----------
+function minEdit() {
+  const box = $("#min-dialog");
+  box.innerHTML = `
+    <form class="min-form" method="dialog">
+      <div class="card-head"><b>Personal minimums</b><button type="button" class="dialog-x" data-min-close aria-label="Close">&times;</button></div>
+      <p class="muted note">Leave a field empty to skip that check.</p>
+      ${MIN_LIMITS.map((l) => `<label class="set-row"><span>${l.most ? "Maximum" : "Minimum"} ${l.label.toLowerCase()} (${l.unit})</span>
+        <input type="number" name="${l.key}" min="${l.min}" max="${l.max}" step="${l.key === "ceiling" ? "any" : l.step}" value="${minimums[l.key] ?? ""}" placeholder="not checked"></label>`).join("")}
+      <p class="muted note">Crosswind includes gusts. The limits stay in this browser. They are a planning aid: the decision to fly is yours.</p>
+      <div class="set-actions"><button type="button" class="set-btn" data-min-clear>Clear all</button><button type="submit" class="set-btn min-save">Save</button></div>
+    </form>`;
+  box.showModal();
+}
+
+// Draw again what compares with the limits
+function minChanged() {
+  saveStored(MIN_KEY, minimums);
+  if (activeTab === "metar") renderMetar();
+  if (bigMap) { panelRefresh(); journeyRefresh(); }
+}
+
+document.addEventListener("submit", (e) => {
+  if (!e.target.matches(".min-form")) return;
+  MIN_LIMITS.forEach((l) => { minimums[l.key] = minNumber(l, e.target.elements[l.key].value); });
+  minChanged();                                   // the form closes the window by itself
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-min-edit]")) minEdit();
+  else if (e.target.closest("[data-min-close]") || e.target.id === "min-dialog") $("#min-dialog").close();      // the dialog itself: its backdrop
+  else if (e.target.closest("[data-min-clear]")) $("#min-dialog").querySelectorAll("input").forEach((i) => { i.value = ""; });
+});

@@ -69,7 +69,8 @@ async function renderSaved() {
     </div>`).join("")}</div>`;
   const boxes = [...root.querySelectorAll(".saved-wx")];
   for (const [i, s] of savedAirports.entries()) {      // one after the other, to go easy on the weather service
-    const show = (rep) => `${mtConditions(rep)}<p class="muted note">METAR ${esc(mtAge(rep))}</p>`;
+    const runways = minAny() ? (await tfAirport(s.code).catch(() => null))?.runways : null;      // for the crosswind
+    const show = (rep) => `${mtConditions(rep)}${minSign(rep, runways)}<p class="muted note">METAR ${esc(mtAge(rep))}</p>`;
     const html = await mtLatest(s.code, (rep) => { if (my === savedSeq) boxes[i].innerHTML = show(rep); })
       .then(show, (err) => `<p class="muted note">${esc(err.message)}</p>`);
     if (my !== savedSeq) return;

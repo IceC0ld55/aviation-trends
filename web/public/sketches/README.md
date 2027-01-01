@@ -31,7 +31,7 @@ Small, so keep them simple. Icons keep their own colours. All are square unless 
 | `search`, `settings` | toolbar | dark |
 | `star`, `starred` | save button next to an airport's name, empty and saved | dark |
 | `runway` | button for the runway diagram (11 wide, 6 high) | dark |
-| `airspace`, `sigmet`, `fir`, `daynight`, `point` | buttons on the map | white, blue when switched on |
+| `airspace`, `sigmet`, `fir`, `daynight`, `point`, `journey` | buttons on the map | white, blue when switched on |
 | `special`, `waypoints` | squares below the airspace button | coloured |
 | `helipad`, `microlight` | small airfields on the map, 20 pixels | map |
 | `parachute`, `glider`, `kite` | special areas on the map | coloured |

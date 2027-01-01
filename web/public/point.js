@@ -18,6 +18,7 @@ function addPointControl() {
 // While it is on, a click on the map picks a point, and the other layers are off and cannot be switched on
 function setPointMode(on) {
   if (on) {
+    if (journeyOn) setJourneyMode(false);
     if (airOn) setAirspace(false);
     if (sigOn) setSigmets(false);
     if (firOn) setFirs(false);

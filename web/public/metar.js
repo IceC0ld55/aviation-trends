@@ -618,6 +618,7 @@ function mtBody(rep) {
   const { end, best } = mtPickEnd(ends, rep, metarState.rwy);
   return `
     ${mtBoxes(rep)}
+    ${minCard(rep, current.runways, metarState.rwy, metarState.icao)}
     <div class="mt-grid">
       ${mtWindCard(rep, ends, end, best)}
       <div class="card">

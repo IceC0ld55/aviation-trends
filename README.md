@@ -9,12 +9,16 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 
 - **METAR:** decodes the raw report into flight category, crosswind and headwind for the best runway, cloud layers,
   sun times, QFE, density altitude and carburettor icing risk.
+- **Personal minimums:** set your own limits for wind, gusts, crosswind, visibility and ceiling. Every METAR is compared with
+  them, and so are the next 12 hours of the TAF.
 - **Trends:** click a card to see the day as a graph, continued by the TAF as a dotted line. For saved airports the
   past seven days can be laid over it.
 - **TAF:** an hour-by-hour table, with TEMPO, PROB and BECMG groups shown in the hours they apply to.
 - **Map:** airports, controlled airspace, SIGMETs, FIR outlines, waypoints, helipads, microlight
   airfields and the day and night line.
 - **Waypoint:** pick any point on the map for its FIR, the five nearest airports with distance and direction, and the weather.
+- **Journey planner:** click airports and points on the map to build a route, with track, wind-corrected heading, distance,
+  time and fuel for your airspeed and wind.
 - **Airports:** runways, frequencies, local time, a runway diagram with taxiways, and suggested VFR circuits.
 - **NOTAMs (for UK Airports ONLY):** decoded and sorted by how serious they are.
 
@@ -50,8 +54,8 @@ To show airspace on the map, add the countries you want on the Settings page.
 
 - **Radar:** the Radar tab is a placeholder for now. The plan is a live map of nearby aircraft, and a history of past
   traffic, for people who run their own ADS-B receiver.
-- **Flight planning:** possible additions are route planning with wind-corrected headings and times, fuel estimates, and
-  the weather and NOTAMs along a route.
+- **Flight planning:** possible additions to the journey planner are forecast winds, magnetic headings, a printable
+  navigation log, and the weather and NOTAMs along a route.
 
 Ideas are welcome: open an [issue](https://github.com/IceC0ld55/aviation-trends/issues).
 

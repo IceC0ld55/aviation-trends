@@ -7,6 +7,7 @@ let areaTab = "airspace";    // the tab used last
 
 // Open the sidebar for the areas at a place
 function openAreas(latlng, hits) {
+  if (journeyOn) { addStop(latlng); return; }
   resetPanel();
   const el = panelElement();
   el.setAttribute("aria-label", "Areas at this place");
@@ -116,6 +117,7 @@ function drawFields(fields) {
 
 // A microlight airfield that is not in the airport list: what openAIP knows about it
 function openField(f) {
+  if (journeyOn) { addStop({ lat: f.lat, lon: f.lon, name: f.name }); return; }
   resetPanel();
   const el = panelElement();
   el.setAttribute("aria-label", "Microlight airfield");

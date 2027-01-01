@@ -45,7 +45,7 @@ function labelSpace(gap) {
 }
 
 // Short messages at the top of the map. Each layer has its own line; empty text removes it.
-const mapNotes = { point: "", day: "", fir: "", airspace: "", sigmet: "" };
+const mapNotes = { point: "", journey: "", day: "", fir: "", airspace: "", sigmet: "" };
 function setMapNote(kind, text) {
   mapNotes[kind] = text;
   const el = $("#map-note");
@@ -76,12 +76,13 @@ function initBigMap() {
   ["daylight", "firs", "firLabels"].forEach((k) => { bigMap.getPane(k).style.pointerEvents = "none"; });
   bigMap.createPane("sigmet").style.zIndex = 340;
   bigMap.createPane("airspace").style.zIndex = 350;
-  ["firs", "firLabels", "sigmet", "airspace", "badges", "waypoints", "fields", "airports"].forEach((k) => { mapLayers[k] = L.layerGroup().addTo(bigMap); });
+  ["firs", "firLabels", "sigmet", "airspace", "badges", "waypoints", "fields", "airports", "journey"].forEach((k) => { mapLayers[k] = L.layerGroup().addTo(bigMap); });
   mapLayers.firRenderer = L.canvas({ pane: "firs", padding: 0.3 });
 
   // Leaflet stacks the top-left controls in this order, below the zoom buttons
   addFullscreenControl(bigMap, el);
   addPointControl();
+  addJourneyControl();
   addAirspaceControl();
   addSigmetControl();
   addFirControl();
@@ -99,6 +100,7 @@ function initBigMap() {
   bigMap.on("moveend", onMapMoved);
   bigMap.on("resize", () => { if (airOn) updateAirMinZoom(); });
   bigMap.on("click", onMapClick);
+  bigMap.on("zoomend", drawJourney);                      // which legs have room for a label
   addWorldEvents();
   loadBigAirports();
   loadCategories();
@@ -186,6 +188,7 @@ async function loadCategories() {
   } catch (e) { /* offline: the colours keep fading */ }
   drawBigAirports();
   panelRefresh();
+  journeyRefresh();
 }
 
 // A newer report that the panel has downloaded also colours the airport on the map
@@ -501,7 +504,9 @@ function drawWaypoints() {
       }),
       zIndexOffset: w.kind === "nav" ? 50 : 0,
       title: text,
-    }).bindPopup(waypointPopup(w)).addTo(mapLayers.waypoints);
+    }).bindPopup(waypointPopup(w)).on("click", (e) => {
+      if (journeyOn) { e.target.closePopup(); addStop({ lat: w.lat, lon: w.lon, name: text }); }
+    }).addTo(mapLayers.waypoints);
   });
 }
 
@@ -669,6 +674,7 @@ function areasAt({ lat, lng }) {
 
 // A click on the map picks a point, or opens the sidebar with everything there. Where there is nothing it closes the sidebar
 function onMapClick(e) {
+  if (journeyOn) { addStop(e.latlng); return; }
   if (pointOn) { openPoint(e.latlng); return; }
   const hits = areasAt(e.latlng);
   if (hits.sigmets.length || hits.airspaces.length || hits.fir) openAreas(e.latlng, hits);
