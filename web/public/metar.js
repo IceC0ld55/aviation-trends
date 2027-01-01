@@ -692,9 +692,9 @@ async function mtFetch(icao, force, onNewer) {
 
 // The newest report of any airport. Rejects with a readable message
 async function mtLatest(icao, onNewer) {
-  if (!/^[A-Z]{4}$/.test(icao)) throw new Error("No METAR for this airport.");
+  if (!/^[A-Z]{4}$/.test(icao)) throw Object.assign(new Error("No METAR for this airport."), { noMetar: true });
   const { data } = await mtFetch(icao, false, (hit) => { if (onNewer && hit.data.reports[0]) onNewer(hit.data.reports[0]); });
-  if (!data.reports[0]) throw new Error("No METAR in the last 24 hours.");
+  if (!data.reports[0]) throw Object.assign(new Error("No METAR in the last 24 hours."), { noMetar: true });
   return data.reports[0];
 }
 

@@ -24,9 +24,8 @@ let panelShown = null;
 // The star and the cross lie above the button
 async function openPanel(ap) {
   const el = panelElement(), code = ap.icao || ap.ident;
+  resetPanel();
   panelIdent = ap.ident;
-  panelShown = null;
-  clearPoint();
   el.setAttribute("aria-label", "Selected airport");
   markSelected();
   const go = (tab, label) => `<button type="button" class="pn-go" data-open-airport="${esc(code)}" data-open-tab="${tab}" title="${label}" aria-label="${label}: ${esc(code)}"></button>`;
@@ -39,6 +38,9 @@ async function openPanel(ap) {
   el.innerHTML = `
     <section class="pn-sec">${go("airport", "Open the airport page")}<div class="pn-head">${head("", ap.city || "", "")}</div></section>
     <section class="pn-sec pn-wx">${go("metar", "Open the METAR")}<div class="pn-body"><p class="muted note">Loading…</p></div></section>`;
+  // Without a METAR in the last day only the airport itself is left. The map usually knows that already
+  const known = Object.keys(aptWeather).length > 0;
+  el.classList.toggle("small", known && !aptWeather[code]);
   el.classList.add("open");
   el.inert = false;
   uncover(ap, el);
@@ -47,12 +49,15 @@ async function openPanel(ap) {
   const draw = (newer) => {
     if (panelIdent !== ap.ident) return;                      // closed, or another airport was selected
     rep = newer;
+    el.classList.toggle("small", Date.now() / 1000 - rep.obs_epoch > 86400);
     panelShown = { code, rep, draw };
     $("#ap-panel .pn-body").innerHTML = panelWeather(rep, runways);
     setAptWeather(code, rep);
   };
   mtLatest(code, draw).then((first) => { if (!rep || first.obs_epoch > rep.obs_epoch) draw(first); }, (err) => {
-    if (panelIdent === ap.ident) $("#ap-panel .pn-body").innerHTML = `<p class="muted note">${esc(err.message)}</p>`;
+    if (panelIdent !== ap.ident) return;
+    if (err.noMetar) el.classList.add("small");
+    $("#ap-panel .pn-body").innerHTML = `<p class="muted note">${esc(err.message)}</p>`;
   });
   const details = await getJson(`/api/airports/${encodeURIComponent(ap.ident)}`).catch(() => null);
   if (panelIdent !== ap.ident || !details) return;
@@ -95,10 +100,16 @@ function panelAge(rep, min) {
     : `<div class="pn-age">${clock}<span>${at} · ${esc(mtAge(rep))}</span></div>`;
 }
 
-function closePanel() {
+// Forget what the panel was showing: an airport, a picked point or the areas at a place
+function resetPanel() {
   clearPoint();
+  clearAreas();
   panelIdent = null;
   panelShown = null;
+}
+
+function closePanel() {
+  resetPanel();
   const el = $("#ap-panel");
   if (el) { el.classList.remove("open"); el.inert = true; }
   markSelected();
@@ -116,5 +127,5 @@ function uncover(ap, el) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && (panelIdent || point) && activeTab === "map") closePanel();
+  if (e.key === "Escape" && $("#ap-panel.open") && activeTab === "map") closePanel();
 });

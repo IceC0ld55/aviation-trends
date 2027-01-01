@@ -12,7 +12,8 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 - **Trends:** click a card to see the day as a graph, continued by the TAF as a dotted line. For saved airports the
   past seven days can be laid over it.
 - **TAF:** an hour-by-hour table, with TEMPO, PROB and BECMG groups shown in the hours they apply to.
-- **Map:** airports, controlled airspace, SIGMETs, FIR outlines, waypoints and the day and night line.
+- **Map:** airports, controlled airspace, SIGMETs, FIR outlines, waypoints, helipads, microlight
+  airfields and the day and night line.
 - **Waypoint:** pick any point on the map for its FIR, the five nearest airports with distance and direction, and the weather.
 - **Airports:** runways, frequencies, local time, a runway diagram with taxiways, and suggested VFR circuits.
 - **NOTAMs (for UK Airports ONLY):** decoded and sorted by how serious they are.
@@ -92,7 +93,7 @@ released under the project's MIT License.
 |---|---|
 | METAR, TAF, SIGMET | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) |
 | Airports, runways, frequencies | [OurAirports](https://ourairports.com/data/) |
-| Airspace, waypoints | [openAIP](https://www.openaip.net), CC BY-NC 4.0 |
+| Airspace, waypoints, microlight airfields | [openAIP](https://www.openaip.net), CC BY-NC 4.0 |
 | Taxiways, built-up areas, map | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL |
 | FIR outlines | [VAT-Spy Data Project](https://github.com/vatsimnetwork/vatspy-data-project), CC BY-SA 4.0 |
 | UK NOTAMs and circuit rules | [NATS AIS](https://nats-uk.ead-it.com/) |

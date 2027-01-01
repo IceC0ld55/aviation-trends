@@ -268,17 +268,28 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .map-legend-btn:hover { background: #f1f1f1; }
 .bigmap:fullscreen .map-legend-btn { display: none; }   /* the legend is outside the fullscreen map */
 
+/* The zoom buttons as wide as the others, and the scale in line with them, with the legend button beside it */
+.bigmap .leaflet-control-zoom { border: none; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
+.bigmap .leaflet-bottom.leaflet-left { display: flex; align-items: stretch; }
+.bigmap .leaflet-bottom .leaflet-control-scale, .bigmap .map-legend-btn { margin: 0 0 10px 10px; }
+.bigmap .leaflet-control-scale-line { color: #1b2733; }
+
+/* While the airspace strip is open, the buttons below the tower stand beside it */
+.bigmap .air-ctl ~ .map-btn { transition: margin-left 0.2s ease; }
+.bigmap.air-open .air-ctl ~ .map-btn { margin-left: 50px; }
+@media (max-height: 660px) { .bigmap.air-open .air-ctl ~ .map-btn { margin-left: 80px; } }
+@media (prefers-reduced-motion: reduce) { .bigmap .air-ctl ~ .map-btn { transition: none; } }
+
 /* One square per airspace class: pale when off, solid when on. --c is the class colour. */
 .air-ctl { position: relative; }
-.air-strip { display: grid; width: 30px; margin-top: 4px; border-radius: 4px; overflow: hidden; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
+.air-strip { position: absolute; top: 34px; left: 0; display: grid; width: 30px; border-radius: 4px; overflow: hidden; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
+.air-strip[hidden] { display: none; }
 .air-tile { width: 30px; height: 30px; background: color-mix(in srgb, var(--c) 14%, #fff); color: color-mix(in srgb, var(--c) 60%, #fff); }
 .air-tile:hover { background: color-mix(in srgb, var(--c) 32%, #fff); }
 .air-tile.on { background: var(--c); color: #fff; }
 .air-tile.on:hover { background: color-mix(in srgb, var(--c) 85%, #000); }
 .air-tile:focus-visible { outline-offset: -3px; }
-@media (max-height: 660px) {   /* short screens: three across, beside the tower button */
-  .air-strip { position: absolute; top: 0; left: 34px; margin: 0; width: 90px; grid-template-columns: repeat(3, 30px); }
-}
+@media (max-height: 660px) { .air-strip { width: 60px; grid-template-columns: repeat(2, 30px); } }   /* short screens: two across */
 
 .map-note { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 800; width: max-content; max-width: calc(100% - 120px); padding: 0.3rem 0.8rem; border-radius: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); font: 12.5px/1.5 system-ui, sans-serif; text-align: center; pointer-events: none; }
 
@@ -288,16 +299,18 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .asp-badge.asp-ico { border-radius: 50%; }
 .asp-badge svg, .asp-badge img { display: block; }
 
-/* ---------- Map tab: "everything at this point" popup ---------- */
-.map-pop .leaflet-popup-content-wrapper, .map-pop .leaflet-popup-tip { background: var(--panel); color: var(--text); }
-.map-pop .leaflet-popup-content-wrapper { border: 1px solid var(--line); border-radius: 10px; padding: 0; overflow: hidden; }
-.map-pop .leaflet-popup-content { margin: 0; font: 13px/1.4 system-ui, sans-serif; }
-.map-pop a.leaflet-popup-close-button { top: 3px; right: 4px; color: var(--muted); }
-.map-pop a.leaflet-popup-close-button:hover { color: var(--text); }
-.mp-scroll { max-height: min(340px, 45vh); overflow-y: auto; }
-.mp-scroll h4 { margin: 0; padding: 0.55rem 2rem 0.35rem 0.8rem; font-size: 0.72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-.mp-scroll h4 span { opacity: 0.7; }
-.mp-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0.15rem 0.65rem; align-items: start; padding: 0.55rem 0.8rem; border-top: 1px solid var(--line); }
+/* ---------- Map tab: the sidebar with the SIGMETs and airspaces at a place ---------- */
+.ap-panel.small { height: auto; }
+.ap-panel.small .pn-wx { display: none; }
+.ar-tabs { flex: none; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+.ar-tabs button { padding: 0.55rem 0; background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; transition: background 0.15s; }
+.ar-tabs button:hover { background: rgba(76,194,255,0.1); }
+.ar-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--text); }
+.ar-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.ar-tabs span { margin-left: 0.2rem; padding: 0 0.4rem; border-radius: 999px; background: var(--line); font-size: 0.8em; }
+.ar-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; font: 13px/1.4 system-ui, sans-serif; }
+.ar-list > .note { padding: 0 1.1rem; }
+.mp-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0.15rem 0.65rem; align-items: start; padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); }
 .mp-chip { display: flex; align-items: center; justify-content: center; height: 28px; border-radius: 6px; background: var(--c); color: #fff; font-weight: 700; font-size: 11px; }
 .mp-main > b { overflow-wrap: anywhere; }
 .mp-sub { color: var(--muted); font-size: 12px; }
@@ -321,7 +334,7 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .lg-badge { flex: none; width: 42px; display: flex; justify-content: center; }
 .lg-badge .asp-badge, .lg-chip { box-sizing: border-box; width: 42px; height: 20px; padding: 0; border: none; border-radius: 4px; box-shadow: none; color: #fff; font: 700 11px/20px system-ui, sans-serif; text-align: center; }
 .lg-badge .asp-ico { width: 22px; height: 22px; border-radius: 50%; }
-.lg-badge > svg { padding: 3px; box-sizing: content-box; background: #fff; border-radius: 4px; }   /* waypoint symbols are drawn for a light map */
+.lg-badge > svg:not(.fld) { padding: 3px; box-sizing: content-box; background: #fff; border-radius: 4px; }   /* waypoint symbols are drawn for a light map */
 .lg-chip.lg-none { background: #fff; color: #4a5560; }
 .lg-chip.lg-fade { background: linear-gradient(90deg, #2e9d57, color-mix(in srgb, #2e9d57 45%, #8d98a4)); }
 .lg-dash { width: 42px; border-top: 2px dashed var(--muted); }

@@ -42,12 +42,14 @@ function openPoint(latlng) {
     lat, lng,
     marker: L.marker([lat, lng], { icon: L.divIcon({ className: "pt-pin", html: POINT_PIN, iconSize: [34, 34], iconAnchor: [17, 33] }), interactive: false, keyboard: false, zIndexOffset: 1000 }).addTo(bigMap),
   };
+  clearAreas();
   panelIdent = panelShown = null;
   markSelected();
   setMapNote("point", "");
 
   const el = panelElement();
   el.setAttribute("aria-label", "Selected point");
+  el.classList.remove("small");
   const head = (name, place) => `
     <div class="pn-top"><b class="pt-name">${esc(name)}</b><button type="button" class="dialog-x" data-panel-close aria-label="Close">×</button></div>
     <div class="muted">${lat.toFixed(4)}, ${lng.toFixed(4)}</div>

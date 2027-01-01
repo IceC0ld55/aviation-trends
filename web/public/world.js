@@ -45,7 +45,7 @@ async function setFirs(on, only = null, at = null) {
   if (!on) {
     mapLayers.firs.clearLayers();
     mapLayers.firLabels.clearLayers();
-    bigMap.closePopup();
+    refreshAreas();
     return;
   }
   if (airOn) setAirspace(false);          // airspace limits how far you can zoom out
@@ -119,17 +119,8 @@ function highlightFir(f, latlng) {
   firHover.tip.setLatLng(latlng);
 }
 
-// The FIR in the map's pop-up
-function firRow(f) {
-  return `
-    <div class="mp-row" style="--c:${FIR_COLOR}">
-      <span class="mp-chip">FIR</span>
-      <div class="mp-main"><b>${esc(f.code)}</b><div class="mp-sub">${esc(f.name)}</div></div>
-    </div>`;
-}
-
 // ---------- Day and night ----------
-const DAY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>';
+const DAY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20.5 15.3A9 9 0 1 1 11 3a7.2 7.2 0 0 0 9.5 12.3z" fill="currentColor"/></svg>';   // a waning moon
 const DAY_CELL = 4;                       // pixels per step of the shading, which is then smoothed
 let dayOn = false, dayBtn = null, dayCanvas = null, dayTimer = null, dayView = null;
 let cities = null;                        // [lat, lon, million people], biggest first

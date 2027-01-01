@@ -30,6 +30,7 @@ TYPE_NAMES = {
 # Shown on the map. FIR, UIR, ACC/FIS sectors, airways, VFR sectors and upper areas are left out:
 # they would cover the whole view.
 SHOWN_TYPES = set(TYPE_NAMES)
+MICROLIGHT = 6                # openAIP airport type "ultra light flying site"
 NAV_TYPES = {0: "DME", 1: "TACAN", 2: "NDB", 3: "VOR", 4: "VOR-DME", 5: "VORTAC", 6: "DVOR", 7: "DVOR-DME", 8: "DVORTAC"}
 
 SCHEMA = """
@@ -132,9 +133,9 @@ def import_airspace(conn, cc):
 
 
 def import_waypoints(conn, cc):
-    """VFR reporting points ('rpp') and navaids ('nav'). Either file may not exist for a country."""
+    """VFR reporting points ('rpp'), navaids ('nav') and microlight airfields ('ul'). A country may lack any of the files."""
     rows = []
-    for kind in ("rpp", "nav"):
+    for kind in ("rpp", "nav", "apt"):
         try:
             data = fetch_geojson(cc, kind)
         except urllib.error.HTTPError as e:
@@ -144,7 +145,7 @@ def import_waypoints(conn, cc):
             raise
         for f in data.get("features", []):
             g, p = f.get("geometry"), f.get("properties") or {}
-            if not g or g.get("type") != "Point":
+            if not g or g.get("type") != "Point" or (kind == "apt" and p.get("type") != MICROLIGHT):
                 continue
             lon, lat = g["coordinates"][0], g["coordinates"][1]
             freq, rng, elev = p.get("frequency") or {}, p.get("range") or {}, p.get("elevation") or {}
@@ -152,7 +153,7 @@ def import_waypoints(conn, cc):
             if ev is not None and elev.get("unit") == 1:      # feet -> metres
                 ev *= 0.3048
             rows.append((
-                p.get("_id") or f"{cc}-{kind}-{f.get('id')}", cc.upper(), kind, p.get("name"), p.get("identifier"),
+                p.get("_id") or f"{cc}-{kind}-{f.get('id')}", cc.upper(), "ul" if kind == "apt" else kind, p.get("name"), p.get("identifier"),
                 p.get("type") if kind == "nav" else None, int(bool(p.get("compulsory"))),
                 None if freq.get("value") is None else str(freq.get("value")), freq.get("unit"),
                 _num(rng.get("value")) if rng.get("unit") == 2 else None,       # unit 2 = nautical miles
@@ -308,7 +309,7 @@ def map_waypoints(south: float, north: float, west: float, east: float):
     with get_conn() as conn:
         _ensure(conn)
         rows = conn.execute(
-            "SELECT * FROM waypoints WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? LIMIT ?",
+            "SELECT * FROM waypoints WHERE kind <> 'ul' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? LIMIT ?",
             (south, north, west, east, WP_LIMIT),
         ).fetchall()
     return {
@@ -334,7 +335,7 @@ def airspace_countries():
     with get_conn() as conn:
         _ensure(conn)
         rows = conn.execute("SELECT country, COUNT(*) AS n FROM airspaces GROUP BY country ORDER BY country").fetchall()
-        wps = {r["country"]: r["n"] for r in conn.execute("SELECT country, COUNT(*) AS n FROM waypoints GROUP BY country")}
+        wps = {r["country"]: r["n"] for r in conn.execute("SELECT country, COUNT(*) AS n FROM waypoints WHERE kind <> 'ul' GROUP BY country")}
         stamp = conn.execute("SELECT value FROM meta WHERE key = 'openaip_airspace_imported_at'").fetchone()
     return {
         "countries": [{"code": r["country"], "count": r["n"], "waypoints": wps.get(r["country"], 0)} for r in rows],
