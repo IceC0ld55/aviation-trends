@@ -287,13 +287,14 @@ const navClass = (sub) => (sub === 2 ? "ndb" : sub >= 3 && sub <= 8 ? "vor" : "d
 
 // ---------- Airspace filter: the strip of squares under the tower button ----------
 const AIRFILTER_KEY = "aviation.airfilter.v1";                  // remembered in this browser
-const airFilter = { classes: { A: true, B: true, C: true, D: true, E: true, F: true, G: false }, special: true, waypoints: true, fields: true };
+const airFilter = { classes: { A: true, B: true, C: true, D: true, E: true, F: true, G: false }, special: true, waypoints: true, fields: false };
 const savedFilter = loadStored(AIRFILTER_KEY, {});
 Object.assign(airFilter.classes, savedFilter.classes);
 if ("special" in savedFilter) airFilter.special = !!savedFilter.special;
 if ("waypoints" in savedFilter) airFilter.waypoints = !!savedFilter.waypoints;
-if ("fields" in savedFilter) airFilter.fields = !!savedFilter.fields;
 
+
+const airTiles = [];             // one function per square, which shows whether it is on
 
 // The tower button and its filter strip
 function addAirspaceControl() {
@@ -308,6 +309,7 @@ function addAirspaceControl() {
     const btn = mapButton("air-tile", title, html, airStrip);
     btn.style.setProperty("--c", color);
     setPressed(btn, isOn());
+    airTiles.push(() => setPressed(btn, isOn()));
     btn.addEventListener("click", () => {
       toggle();
       setPressed(btn, isOn());
@@ -332,7 +334,12 @@ function addAirspaceControl() {
 
 // ---------- Airspace: switch on/off, load, draw ----------
 function setAirspace(on) {
-  if (on) setDaylight(false);              // it needs the whole world, airspace a close view
+  if (on) {
+    setDaylight(false);                    // it needs the whole world, airspace a close view
+    airFilter.classes.G = false;           // these two always start switched off
+    airFilter.fields = false;
+    airTiles.forEach((show) => show());
+  }
   airOn = on;
   setPressed(airBtn, on);
   airStrip.hidden = !on;

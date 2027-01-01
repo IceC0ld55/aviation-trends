@@ -313,7 +313,6 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .ar-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; font: 13px/1.4 system-ui, sans-serif; }
 .ar-list > .note { margin: 0; padding: 0.7rem 1.1rem; }
 .ar-apts { flex: none; border-top: 1px solid var(--line); }
-.ar-apts h4 { margin: 0; padding: 0.5rem 1.1rem 0; font-size: 0.72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .ar-apts .pt-row { height: 2.6rem; border: none; }
 .mp-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0.15rem 0.65rem; align-items: start; padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); }
 .mp-chip { display: flex; align-items: center; justify-content: center; height: 28px; border-radius: 6px; background: var(--c); color: #fff; font-weight: 700; font-size: 11px; }

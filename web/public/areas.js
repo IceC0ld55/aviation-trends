@@ -51,7 +51,7 @@ function drawAreas() {
       <div class="muted">${latlng.lat.toFixed(4)}, ${latlng.lng.toFixed(4)}</div>
       ${fir ? `<div>${esc(firTitle(fir))} <span class="muted">(${esc(fir.code)})</span></div>` : ""}
     </section>${tabs}
-    ${airports.length ? `<div class="ar-apts"><h4>Airspace of</h4>${airports.map(pointAirport).join("")}</div>` : ""}
+    ${airports.length ? `<div class="ar-apts">${airports.map(pointAirport).join("")}</div>` : ""}
     ${shown ? `<div class="ar-list" tabindex="0">${shown.items.map(shown.row).join("") || `<p class="muted note">${shown.none}</p>`}</div>` : ""}`;
 }
 
