@@ -7,8 +7,9 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
 
+from . import latest
 from .common import awc_header, fetch_awc
-from .wxstore import stored
+from .wxstore import peek, stored
 
 router = APIRouter()
 
@@ -257,6 +258,8 @@ def convert(item):
     if rep["qnh_hpa"] is None and isinstance(item.get("altim"), (int, float)):
         rep["qnh_hpa"] = round(item["altim"])
     rep["flight_category"], rep["category_reasons"] = category(rep["visibility_m"], rep["ceiling_ft"])
+    if rep["visibility_m"] is None and rep["flight_category"] == "VFR":
+        rep["flight_category"] = None             # good clouds alone do not make it VFR
     return rep
 
 
@@ -272,6 +275,8 @@ def load(icao, hours):
         if rep:
             reports.append(rep)
     reports.sort(key=lambda x: x["obs_epoch"], reverse=True)
+    if reports:
+        latest.save([(icao, reports[0]["obs_epoch"], reports[0]["flight_category"], reports[0]["raw"])])
     return {**awc_header(icao, items), "reports": reports}
 
 
@@ -280,12 +285,29 @@ def job(icao, hours=HOURS):
     return f"metar:{icao}:{hours}", lambda: load(icao, hours)
 
 
+def with_latest(icao, data):
+    """The stored answer with the newest report of latest.py in front, if that is newer. data may be None."""
+    row = latest.one(icao)
+    if row is None or (data and data["reports"] and data["reports"][0]["obs_epoch"] >= row[0]):
+        return data
+    data = data or {**awc_header(icao, []), "reports": []}
+    return {**data, "reports": [convert({"rawOb": row[1], "obsTime": row[0]}), *data["reports"]]}
+
+
 @router.get("/api/metar/{code}")
 def get_metar(code: str, hours: int = HOURS, fresh: bool = False):
-    """The METARs of the last hours, newest first. An outdated answer comes at once; fresh waits for the newest."""
+    """The METARs of the last hours, newest first. An outdated answer comes at once; fresh waits for the newest.
+
+    An airport that nobody has opened yet starts with the one report of latest.py, marked as outdated.
+    """
     icao = code.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{4}", icao):
         raise HTTPException(status_code=400, detail="Use a four-character ICAO code, e.g. EDDM.")
     hours = max(1, min(hours, 48))
-    data, _, outdated = stored(*job(icao, hours), RECENT_S, wait=fresh)
-    return {**data, "outdated": outdated}
+    key, download = job(icao, hours)
+    if not fresh and peek(key) is None:
+        data = with_latest(icao, None)
+        if data:
+            return {**data, "outdated": True}
+    data, _, outdated = stored(key, download, RECENT_S, wait=fresh)
+    return {**with_latest(icao, data), "outdated": outdated}

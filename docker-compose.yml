@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     environment:
       - DB_PATH=/data/aviation.db
+      - METAR_EVERY_MIN=${METAR_EVERY_MIN:-10}            # minutes between METAR updates for the map, 5 or more
     volumes:
       - ./data:/data              # database persists on the host
       - ./api/app:/srv/app        # dev: edit code on host, container sees it

@@ -17,61 +17,86 @@ function panelElement() {
   return el;
 }
 
-// ap: an airport marker's data. The details and the METAR follow as soon as they have been loaded
+// The newest report in the panel: {code, rep, draw}. draw(rep) shows a newer one
+let panelShown = null;
+
+// ap: an airport marker's data. The details and the METAR follow as soon as they have been loaded.
+// The panel has two halves, each covered by a button: the airport leads to its page, the weather to the METAR tab.
+// The star and the cross lie above the button
 async function openPanel(ap) {
   const el = panelElement(), code = ap.icao || ap.ident;
   panelIdent = ap.ident;
+  panelShown = null;
   markSelected();
+  const go = (tab, label) => `<button type="button" class="pn-go" data-open-airport="${esc(code)}" data-open-tab="${tab}" title="${label}" aria-label="${label}: ${esc(code)}"></button>`;
   const head = (star, place, fir) => `
     <div class="pn-top"><b class="pn-code">${esc(code)}</b>${ap.iata ? `<span class="muted">${esc(ap.iata)}</span>` : ""}${star}
       <button type="button" class="dialog-x" data-panel-close aria-label="Close">×</button></div>
     <div class="pn-name">${esc(ap.name)}</div>
-    <div class="muted">${esc(place)}</div>
-    <div class="muted">${esc(fir)}</div>`;
-  const draw = (top, weather) => {
-    el.innerHTML = `${top}<div class="pn-wx">${weather}</div>
-      <button type="button" class="link-btn" data-open-airport="${esc(code)}">Open airport</button>`;
-  };
-  const loading = `<p class="muted note">Loading…</p>`;
-  draw(head("", ap.city || "", ""), loading);
+    <div class="muted">${esc(place) || "&nbsp;"}</div>
+    <div class="muted">${esc(fir) || "&nbsp;"}</div>`;
+  el.innerHTML = `
+    <section class="pn-sec">${go("airport", "Open the airport page")}<div class="pn-head">${head("", ap.city || "", "")}</div></section>
+    <section class="pn-sec pn-wx">${go("metar", "Open the METAR")}<div class="pn-body"><p class="muted note">Loading…</p></div></section>`;
   el.classList.add("open");
   el.inert = false;
   uncover(ap, el);
 
-  // The weather service can be slow, so the airport's details are shown without waiting for it
-  let newer = null, drawn = null;                             // newer: the report that replaces an outdated one
-  const weather = mtLatest(code, (rep) => { newer = rep; if (drawn) drawn(); }).then((rep) => ({ rep }), (err) => ({ err }));
-  const details = await getJson(`/api/airports/${encodeURIComponent(ap.ident)}`).catch(() => null);
-  if (panelIdent !== ap.ident) return;                        // closed, or another airport was selected
-  if (details) {
-    const a = details.airport, fir = a.fir_name || a.fir || "";
-    const place = [a.municipality, a.country_name].filter(Boolean).join(", ");
-    draw(head(starButton(a), place, fir && !/\bFIR\b/i.test(fir) ? `${fir} FIR` : fir), loading);
-  }
-  const { rep, err } = await weather;
-  if (panelIdent !== ap.ident) return;
-  // Only this part changes: the star may have been clicked in the meantime
-  drawn = () => {
-    if (panelIdent !== ap.ident) return;
-    $("#ap-panel .pn-wx").innerHTML = rep ? panelWeather(code, newer || rep, details ? details.runways : []) : `<p class="muted note">${esc(err.message)}</p>`;
+  let runways = [], rep = null;
+  const draw = (newer) => {
+    if (panelIdent !== ap.ident) return;                      // closed, or another airport was selected
+    rep = newer;
+    panelShown = { code, rep, draw };
+    $("#ap-panel .pn-body").innerHTML = panelWeather(rep, runways);
+    setAptWeather(code, rep);
   };
-  drawn();
+  mtLatest(code, draw).then((first) => { if (!rep || first.obs_epoch > rep.obs_epoch) draw(first); }, (err) => {
+    if (panelIdent === ap.ident) $("#ap-panel .pn-body").innerHTML = `<p class="muted note">${esc(err.message)}</p>`;
+  });
+  const details = await getJson(`/api/airports/${encodeURIComponent(ap.ident)}`).catch(() => null);
+  if (panelIdent !== ap.ident || !details) return;
+  const a = details.airport, fir = a.fir_name || a.fir || "";
+  const place = [a.municipality, a.country_name].filter(Boolean).join(", ");
+  $("#ap-panel .pn-head").innerHTML = head(starButton(a), place, fir && !/\bFIR\b/i.test(fir) ? `${fir} FIR` : fir);
+  runways = details.runways;
+  if (rep) draw(rep);
 }
 
-// Conditions, the wind on a compass with north at the top, and the original METAR
-function panelWeather(code, rep, runways) {
+// map.js calls this every minute: the report gets older, and the server may have a newer one
+function panelRefresh() {
+  if (!panelShown) return;
+  const { code, rep, draw } = panelShown, known = aptWeather[code];
+  draw(rep);
+  if (known && known[1] > rep.obs_epoch) mtFetch(code, true).then(({ data }) => { if (data.reports[0]) draw(data.reports[0]); }, () => { /* next time */ });
+}
+
+// Conditions, the wind on a compass with north at the top, and how old the report is
+function panelWeather(rep, runways) {
   const w = rep.wind || {};
   const { end } = mtPickEnd(mtRunwayEnds(runways), rep);
+  const min = (Date.now() / 1000 - rep.obs_epoch) / 60;
   return `
-    ${mtConditions(rep)}
-    ${mtCompass(w, end, true)}
-    <div class="pn-wind">${esc(mtWindText(w))}</div>
-    <button type="button" class="pn-more" data-open-airport="${esc(code)}" data-open-tab="metar">See full METAR &amp; TAF <span aria-hidden="true">›</span></button>
-    <div class="pn-raw"><code>${esc(rep.raw)}</code><span class="muted">${esc(mtAge(rep))}</span></div>`;
+    <div class="pn-now${min >= MT_DOWN ? " down" : ""}">
+      ${mtConditions(rep)}
+      ${mtCompass(w, end, true)}
+      <div class="pn-wind">${esc(mtWindText(w))}</div>
+    </div>
+    ${panelAge(rep, min)}`;
+}
+
+// The time of the METAR, next to a small clock. It stands out once the report is an hour and a half old
+function panelAge(rep, min) {
+  const hour = (rep.hour % 12) * 30 + rep.minute / 2, minute = rep.minute * 6;
+  const clock = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 12V7.5" transform="rotate(${hour} 12 12)"/><path d="M12 12V5" transform="rotate(${minute} 12 12)"/></svg>`;
+  const at = `${pad(rep.hour)}:${pad(rep.minute)}Z`;
+  return min >= MT_OLD
+    ? `<div class="pn-age old">${clock}<span><b>Old data</b> · last METAR ${esc(mtAge(rep))}</span></div>`
+    : `<div class="pn-age">${clock}<span>${at} · ${esc(mtAge(rep))}</span></div>`;
 }
 
 function closePanel() {
   panelIdent = null;
+  panelShown = null;
   const el = $("#ap-panel");
   if (el) { el.classList.remove("open"); el.inert = true; }
   markSelected();

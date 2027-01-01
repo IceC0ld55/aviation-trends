@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo          # knows time zones like "Europe/Berlin"
 from fastapi import FastAPI, HTTPException   # HTTPException = send an error like 404
 from timezonefinder import TimezoneFinder    # coordinates -> time zone name
 
-from . import airspace, circuit, firs, history, mapdata, mapwx, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts
+from . import airspace, circuit, firs, history, latest, mapdata, mapwx, metar, notam, prefetch, taf, tafnear, taxiways, weatheralerts
 from .common import AIRPORT_EXTRA
 from .db import get_conn, init_db
 from .wxstore import init_store
@@ -29,12 +29,13 @@ async def lifespan(app: FastAPI):
     """Runs code at app startup (before `yield`) and shutdown (after `yield`).
 
     Startup makes sure the database tables exist and starts the background jobs:
-    the three-hourly downloads of weather and UK NOTAMs.
+    the three-hourly downloads of weather and UK NOTAMs, and the METARs for the map.
     """
     init_db()
     init_store()
     history.init_history()
-    tasks = [asyncio.create_task(loop()) for loop in (notam.refresh_loop, prefetch.prefetch_loop)]
+    latest.init_latest()
+    tasks = [asyncio.create_task(loop()) for loop in (notam.refresh_loop, prefetch.prefetch_loop, mapwx.refresh_loop)]
     yield
     for task in tasks:
         task.cancel()

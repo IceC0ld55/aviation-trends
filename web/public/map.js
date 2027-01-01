@@ -10,7 +10,7 @@ const mapTimers = {};
 const mapRequests = {};          // newest request per kind of data, so an older one can be cancelled
 
 let bigAirports = [];
-let aptCategory = {};            // flight category by ICAO code, of the airports with a recent METAR
+let aptWeather = {};             // {ICAO code: [flight category, time of observation]} of the airports with a METAR
 let airOn = false, airBtn = null, airStrip = null, airData = [];
 let wpData = [];
 let sigOn = false, sigBtn = null, sigItems = [], sigTimer = null;
@@ -101,7 +101,7 @@ function initBigMap() {
   addWorldEvents();
   loadBigAirports();
   loadCategories();
-  setInterval(() => { if (!$("#tab-map").hidden) loadCategories(); }, CAT_REFRESH_MS);
+  setInterval(() => { if (!$("#tab-map").hidden) loadCategories(); }, CAT_REFRESH_MS);      // also fades the colours
 }
 
 // Open the Map tab, zoomed in on one place (the airport page's map does this when you click it)
@@ -175,15 +175,24 @@ async function loadBigAirports() {
   }
 }
 
-// The flight categories, which colour the airports. Without an answer the airports turn white, not an old colour
-const CAT_REFRESH_MS = 300000;
+// The newest flight category of every airport. The server has them ready and updates them by itself
+const CAT_REFRESH_MS = 60000;
 async function loadCategories() {
-  const show = (body) => { aptCategory = body.categories; drawBigAirports(); };
   try {
-    show(await getWeather("/api/map/categories", false, show));
-  } catch (e) {
-    show({ categories: {} });
-  }
+    const { stations } = await getJson("/api/map/categories");
+    Object.entries(aptWeather).forEach(([k, w]) => { if (stations[k] && w[1] > stations[k][1]) stations[k] = w; });
+    aptWeather = stations;
+  } catch (e) { /* offline: the colours keep fading */ }
+  drawBigAirports();
+  panelRefresh();
+}
+
+// A newer report that the panel has downloaded also colours the airport on the map
+function setAptWeather(code, rep) {
+  const old = aptWeather[code];
+  if (old && old[1] >= rep.obs_epoch) return;
+  aptWeather[code] = [rep.flight_category, rep.obs_epoch];
+  drawBigAirports();
 }
 
 // Airport markers, in the colour of the flight category. Where they would overlap, the bigger airport wins
@@ -193,15 +202,15 @@ function drawBigAirports() {
   bigAirports.forEach((ap) => {            // already ordered large -> medium -> small
     const tier = ap.type === "large_airport" ? "large" : ap.type === "medium_airport" ? "medium" : "small";
     const label = ap.iata || ap.icao || ap.ident;
-    const category = aptCategory[ap.icao || ap.ident];
-    const color = category ? ` has-cat" style="background:${MT_CAT[category].color}` : "";
+    const wx = aptWeather[ap.icao || ap.ident];
+    const look = wx ? mtLook(...wx).style : "";
     const w = label.length * 8 + 18, h = tier === "large" ? 24 : 21;
     const pt = bigMap.latLngToContainerPoint([ap.lat, ap.lon]);
     if (!claim({ x: pt.x - w / 2, y: pt.y - h / 2, w, h })) return;   // would overlap a bigger airport: shown when you zoom in
     L.marker([ap.lat, ap.lon], {
-      icon: L.divIcon({ className: "apt-wrap", html: `<div data-ident="${esc(ap.ident)}" class="apt apt-${tier}${color}">${esc(label)}</div>`, iconSize: [w, h], iconAnchor: [w / 2, h / 2] }),
+      icon: L.divIcon({ className: "apt-wrap", html: `<div data-ident="${esc(ap.ident)}" class="apt apt-${tier}" style="${look}">${esc(label)}</div>`, iconSize: [w, h], iconAnchor: [w / 2, h / 2] }),
       zIndexOffset: tier === "large" ? 300 : tier === "medium" ? 200 : 100,
-      title: category ? `${ap.name} · ${category}` : ap.name,
+      title: wx ? `${ap.name} · ${wx[0] || "METAR"} · ${mtAge({ obs_epoch: wx[1] })}` : ap.name,
     }).on("click", () => openPanel(ap)).addTo(mapLayers.airports);
   });
   markSelected();
@@ -700,7 +709,12 @@ function mapLegendHtml() {
   const chip = (color, text) => `<span class="lg-chip" style="background:${color}">${esc(text)}</span>`;
   const categories = [
     ["VFR", "Visual"], ["MVFR", "Marginal visual"], ["IFR", "Instrument"], ["LIFR", "Low instrument"],
-  ].map(([k, text]) => row(chip(MT_CAT[k].color, k), text)).join("") + row('<span class="lg-chip lg-none">–</span>', "No recent METAR");
+  ].map(([k, text]) => row(chip(MT_CAT[k].color, k), text)).join("") + [
+    ['<span class="lg-chip lg-fade"></span>', "Fades until the next METAR"],
+    [chip("#7b8794", "2.5 h"), "No update for 2.5 hours"],
+    [chip("#11161c", "4 h"), "No update for 4 hours"],
+    ['<span class="lg-chip lg-none">–</span>', "No METAR"],
+  ].map(([symbol, text]) => row(symbol, text)).join("");
   const classes = Object.entries(AIR_CLASS).map(([k, c]) => row(chip(c.color, k), esc(c.text))).join("");
   const special = AIR_LEGEND.map((k) => {
     const sp = k === "para" ? AIR_PARA : AIR_SPECIAL[k];

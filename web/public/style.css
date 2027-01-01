@@ -172,8 +172,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* ---------- Map tab: airport markers and popups ---------- */
 .apt-wrap { background: none; border: none; }
 .apt { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 999px; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.4); font: 700 12px system-ui, sans-serif; letter-spacing: 0.03em; white-space: nowrap; cursor: pointer; }
-.apt { background: #fff; color: #0b3d91; border-color: #0b3d91; }      /* no recent METAR */
-.apt.has-cat { color: #fff; border-color: #fff; }                      /* the background is the flight category */
+.apt { background: #fff; color: #4a5560; border-color: #8a97a5; }      /* no METAR; the others get their colours from mtLook() */
 .apt-medium { font-size: 11px; }
 .apt-small { font-size: 10px; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #fff; color: #1b2733; }
@@ -187,7 +186,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .star[aria-pressed="true"] { color: var(--amber); }
 .star[aria-pressed="true"] svg { fill: currentColor; }
 .cond { display: flex; align-items: center; gap: 0.8rem; }
-.cond-cat { padding: 0.25rem 0.9rem; border-radius: 999px; color: #fff; font-weight: 700; }
+.cond-cat { padding: 0.15rem 0.8rem; border: 2px solid; border-radius: 999px; color: #fff; font-weight: 700; }
 .cond-lim { display: grid; gap: 0.1rem; font-size: 0.9rem; white-space: nowrap; }
 .cond-lim i { display: inline-block; width: 9px; height: 9px; margin-right: 0.4rem; border-radius: 50%; }
 .cond-ico { margin-left: auto; }
@@ -203,19 +202,27 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .saved-wx .note { margin: 0; }
 
 /* ---------- Map tab: airport panel ---------- */
-.ap-panel { position: absolute; top: 10px; right: 10px; z-index: 1000; width: min(340px, calc(100% - 20px)); max-height: calc(100% - 44px); overflow-y: auto; padding: 0.9rem 1.1rem 1.1rem; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); font: 0.95rem/1.45 system-ui, sans-serif; cursor: default; transform: translateX(calc(100% + 20px)); visibility: hidden; transition: transform 0.25s ease, visibility 0.25s; }
+.ap-panel { position: absolute; top: 10px; right: 10px; z-index: 1000; display: flex; flex-direction: column; box-sizing: border-box; width: min(340px, calc(100% - 20px)); height: min(560px, calc(100% - 44px)); overflow: hidden; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); font: 0.95rem/1.45 system-ui, sans-serif; cursor: default; transform: translateX(calc(100% + 20px)); visibility: hidden; transition: transform 0.25s ease, visibility 0.25s; }
 .ap-panel.open { transform: none; visibility: visible; }
 .ap-panel .dialog-x { margin-left: 0.2rem; }
 .ap-panel .pn-top:not(:has(.star)) .dialog-x { margin-left: auto; }
-.ap-panel .mt-cmp { width: 86%; margin: 0.8rem auto 0; }
-.ap-panel .link-btn { width: 100%; }
-.pn-wx { margin-top: 0.8rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
-.pn-wx > .note { margin: 0; }
-.pn-wind { width: max-content; max-width: 100%; margin: 0.4rem auto 0; padding: 0.15rem 0.9rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 700; }
-.pn-more { display: block; margin: 0.7rem auto; padding: 0.2rem 0.5rem; background: none; border: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
-.pn-more:hover { color: var(--accent); }
-.pn-raw { display: grid; gap: 0.3rem; padding-top: 0.8rem; border-top: 1px solid var(--line); font-size: 0.8rem; }
-.pn-raw code { font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.pn-sec { position: relative; flex: none; padding: 0.9rem 1.1rem; }
+.pn-sec.pn-wx { flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+.pn-go { position: absolute; inset: 0; z-index: 1; width: 100%; padding: 0; background: none; border: none; cursor: pointer; transition: background 0.15s; }
+.pn-go:hover { background: rgba(76,194,255,0.1); }
+.pn-go:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.pn-sec .star, .pn-sec .dialog-x { position: relative; z-index: 2; }
+.pn-head .pn-name, .pn-head > .muted { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pn-body, .pn-now { display: flex; flex-direction: column; min-height: 0; }
+.pn-body { height: 100%; }
+.pn-body > .note { margin: 0; }
+.pn-now { flex: 1; }
+.pn-now.down { opacity: 0.65; filter: saturate(0.3); }               /* updates have stopped */
+.pn-now .mt-cmp { flex: 1; min-height: 0; margin: 0.7rem 0 0.5rem; }   /* takes the space that is left, so the panel keeps its height */
+.pn-wind { flex: none; align-self: center; max-width: 100%; padding: 0.15rem 0.9rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 700; }
+.pn-age { flex: none; display: flex; align-items: center; justify-content: center; gap: 0.45rem; height: 1.8rem; margin-top: 0.6rem; color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+.pn-age svg { flex: none; }
+.pn-age.old { border-radius: 8px; background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); }
 .apt.selected { outline: 3px solid var(--amber); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .ap-panel { transition: none; } }
 
@@ -284,10 +291,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .lg-badge .asp-badge, .lg-chip { box-sizing: border-box; width: 42px; height: 20px; padding: 0; border: none; border-radius: 4px; box-shadow: none; color: #fff; font: 700 11px/20px system-ui, sans-serif; text-align: center; }
 .lg-badge .asp-ico { width: 22px; height: 22px; border-radius: 50%; }
 .lg-badge > svg { padding: 3px; box-sizing: content-box; background: #fff; border-radius: 4px; }   /* waypoint symbols are drawn for a light map */
-.lg-chip.lg-none { background: #fff; color: #0b3d91; }
+.lg-chip.lg-none { background: #fff; color: #4a5560; }
+.lg-chip.lg-fade { background: linear-gradient(90deg, #2e9d57, color-mix(in srgb, #2e9d57 40%, #fff)); }
 .lg-dash { width: 42px; border-top: 2px dashed var(--muted); }
-@media (max-width: 1240px) { .lg-grid { grid-template-columns: repeat(3, auto); } }
-@media (max-width: 760px) { .lg-grid { grid-template-columns: repeat(2, auto); } }
+@media (max-width: 1330px) { .lg-grid { grid-template-columns: repeat(3, auto); } }
+@media (max-width: 940px) { .lg-grid { grid-template-columns: repeat(2, auto); } }
 @media (max-width: 640px) { .lg-grid { grid-template-columns: auto; justify-content: start; } }
 
 /* ---------- Header: brand and settings cog ---------- */

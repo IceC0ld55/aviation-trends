@@ -35,7 +35,7 @@ def last_slot():
     return time.time() // SLOT_S * SLOT_S
 
 
-def _read(key):
+def peek(key):
     """(value, time of download), or None if there is nothing usable."""
     with get_conn() as conn:
         row = conn.execute("SELECT fetched_at, payload FROM wx_store WHERE key = ?", (key,)).fetchone()
@@ -50,13 +50,13 @@ def stored(key, load, recent_s, wait=False):
     A copy younger than recent_s is used as it is. An older one is returned as outdated, unless wait is set:
     then the value is downloaded again, and the older copy only serves if that fails.
     """
-    hit = _read(key)
+    hit = peek(key)
     if hit and time.time() - hit[1] < recent_s:
         return *hit, False
     if hit and not wait:
         return *hit, True
     with _locks[key]:
-        hit = _read(key)                          # another request may have just downloaded it
+        hit = peek(key)                          # another request may have just downloaded it
         if hit and time.time() - hit[1] < recent_s:
             return *hit, False
         try:

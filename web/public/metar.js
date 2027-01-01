@@ -11,6 +11,9 @@ const MT_NORTH_KEY = "aviation.northup.v1";
 let mtNorthUp = loadStored(MT_NORTH_KEY, 0) === 1;
 
 const MT_CAT = { VFR: { color: "#2e9d57" }, MVFR: { color: "#2f7de1" }, IFR: { color: "#e04a4a" }, LIFR: { color: "#a233c6" } };
+const MT_NO_CAT = { color: "#6c7a89" };             // the report does not say enough for a category
+// Minutes since the last METAR
+const MT_FADED = 60, MT_OLD = 90, MT_DOWN = 150, MT_CLOSED = 240;
 const MT_CLOUD = { FEW: "#9fd3ff", SCT: "#86d9a0", BKN: "#ffcb6b", OVC: "#ff8f8f", VV: "#c79bff" };
 const MT_OKTAS = { FEW: [1, 2], SCT: [3, 4], BKN: [5, 7], OVC: [8, 8] };
 const MT_SKY = {
@@ -66,6 +69,18 @@ function mtAge(rep) {
   if (min < 60) return `${min} min ago`;
   if (min < 48 * 60) return `${Math.floor(min / 60)} h ${pad(min % 60)} min ago`;
   return "old report";
+}
+// How a flight category looks at the age of its report, on the map, in its panel and on the Saved page: the colour fades
+// for an hour, then grey means that updates have stopped and black that the airport has probably closed
+function mtLook(category, epoch) {
+  const min = Math.max(0, (Date.now() / 1000 - epoch) / 60);
+  if (min >= MT_CLOSED) return { down: true, style: "background:#11161c;color:#fff;border-color:#5b6876" };
+  if (min >= MT_DOWN) return { down: true, style: "background:#7b8794;color:#fff;border-color:#5b6876" };
+  const cat = MT_CAT[category];
+  if (!cat) return { down: false, style: "background:#fff;color:#4a5560;border-color:#8a97a5" };
+  const part = 100 - 60 * Math.min(1, min / MT_FADED);
+  const ink = part > 80 ? "#fff" : `color-mix(in srgb, ${cat.color} 45%, #000)`;
+  return { down: false, style: `background:color-mix(in srgb, ${cat.color} ${Math.round(part)}%, #fff);color:${ink};border-color:${cat.color}` };
 }
 // The sky when there are no layers. NSC reads as CAVOK, except when low visibility or weather would make that wrong
 function mtSkyText(rep) {
@@ -290,11 +305,12 @@ function mtWindCard(rep, ends, end, best) {
 
 // The weather at a glance, for the map's airport panel and the Saved page
 function mtConditions(rep) {
-  const dot = (cat) => `<i style="background:${MT_CAT[cat].color}"></i>`;
+  const look = mtLook(rep.flight_category, rep.obs_epoch);
+  const dot = (cat, known = true) => `<i style="background:${look.down || !known ? MT_NO_CAT.color : MT_CAT[cat].color}"></i>`;
   return `
     <div class="cond">
-      <span class="cond-cat" style="background:${(MT_CAT[rep.flight_category] || MT_CAT.VFR).color}">${esc(rep.flight_category)}</span>
-      <div class="cond-lim"><span title="Visibility">${dot(mtVisCat(rep.visibility_m))}${esc(mtVis(rep))}</span>
+      <span class="cond-cat" style="${look.style}">${esc(rep.flight_category)}</span>
+      <div class="cond-lim"><span title="Visibility">${dot(mtVisCat(rep.visibility_m), rep.visibility_m != null)}${esc(mtVis(rep))}</span>
         <span title="Ceiling">${dot(mtCeilCat(rep.ceiling_ft))}${rep.ceiling_ft != null ? `${fmtNum(rep.ceiling_ft)} ft` : "None"}</span></div>
       <span class="cond-ico" title="${esc(tfWxLine(rep))}">${tfIcon(tfIconKind(rep))}</span>
       <b class="cond-temp">${rep.temp_c != null ? `${rep.temp_c} °C` : "—"}</b>
@@ -495,9 +511,9 @@ function mtCardColor(rep, kind) {
 }
 
 function mtBoxes(rep) {
-  const cat = MT_CAT[rep.flight_category] || MT_CAT.VFR;
+  const cat = MT_CAT[rep.flight_category] || MT_NO_CAT;
   const wx = (rep.weather || []).map((x) => x.text);
-  const catSub = wx.join(" · ") || (rep.flight_category === "VFR" ? "No restrictions" : "No significant weather");
+  const catSub = wx.join(" · ") || (rep.flight_category === "VFR" ? "No restrictions" : rep.flight_category ? "No significant weather" : "Visibility not reported");
 
   const w = rep.wind || {};
   let wVal, wDir, wSub = "";
