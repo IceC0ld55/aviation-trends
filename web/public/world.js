@@ -6,12 +6,13 @@ const FIR_COLOR = "#00695c", FIR_COLOR_NIGHT = "#35b8a8";      // lighter lines 
 const FIR_ATTR = 'FIRs &copy; <a href="https://github.com/vatsimnetwork/vatspy-data-project">VATSIM</a> (CC BY-SA 4.0)';
 const FIR_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l7-2 5 2.5L21 4v14.5l-6 2-5-2.5-7 2z"/><path d="M10 3v5.5l5 3.5v8.5M3 12.5l7-4M15 12l6-2"/></svg>';
 let firOn = false, firBtn = null, firs = null, firHover = null;
+let firOnly = null;                       // the code of the only FIR to show, or null for all of them
 
 // The FIR button
 function addFirControl() {
   firBtn = mapButton("map-btn", "Flight information regions (FIRs)", sketch("icons/fir", FIR_ICON));
   setPressed(firBtn, false);
-  firBtn.addEventListener("click", () => setFirs(!firOn));
+  firBtn.addEventListener("click", () => setFirs(!firOn || !!firOnly));      // from a single FIR to all of them
   addMapControl(firBtn, "topleft");
 }
 
@@ -24,24 +25,36 @@ function zoomOutForFirs() {
   if (bigMap.getZoom() > zoom) bigMap.setZoom(zoom);
 }
 
-// Switch the FIRs on or off. They are loaded once
-async function setFirs(on) {
+// Zoom to one FIR, beside the panel. Of a FIR on both sides of the date line only the part with the point
+function zoomToFir(f, at) {
+  const all = f.boxes.reduce((b, x) => b.extend(x), L.latLngBounds(f.boxes[0].getSouthWest(), f.boxes[0].getNorthEast()));
+  const box = all.getEast() - all.getWest() > 180 ? f.boxes.find((b) => b.contains(at)) || f.boxes[0] : all;
+  const panel = $("#ap-panel.open"), x = bigMap.getSize().x;
+  bigMap.fitBounds(box, { paddingTopLeft: [60, 20], paddingBottomRight: [panel && x > 700 ? panel.offsetWidth + 30 : 20, 20] });
+}
+
+// Switch the FIRs on or off. They are loaded once. only: the code of a single FIR, the one around the point at
+async function setFirs(on, only = null, at = null) {
+  if (on !== firOn) bigMap.attributionControl[on ? "addAttribution" : "removeAttribution"](FIR_ATTR);
   firOn = on;
-  setPressed(firBtn, on);
-  bigMap.attributionControl[on ? "addAttribution" : "removeAttribution"](FIR_ATTR);
+  firOnly = on ? only : null;
+  setPressed(firBtn, on && !only);
+  document.querySelectorAll("[data-point-fir]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pointFir === firOnly)));
+  highlightFir(null);
   setMapNote("fir", "");
   if (!on) {
     mapLayers.firs.clearLayers();
     mapLayers.firLabels.clearLayers();
-    highlightFir(null);
     bigMap.closePopup();
     return;
   }
   if (airOn) setAirspace(false);          // airspace limits how far you can zoom out
-  zoomOutForFirs();
+  if (!only) zoomOutForFirs();
   try {
     if (!firs) firs = prepareFirs(await fetchLatest("firs", "/api/map/firs"));
-    if (firOn) drawFirs();
+    if (!firOn || firOnly !== only) return;                      // changed while loading
+    drawFirs();
+    if (only) zoomToFir(firs.find((f) => f.code === only), at);
   } catch (e) {
     if (e.name !== "AbortError" && firOn) setMapNote("fir", `Could not load FIRs: ${e.message}`);
   }
@@ -56,11 +69,14 @@ function prepareFirs(body) {
   }));
 }
 
-// All FIR outlines and their names
+// Those that are switched on
+const firsShown = () => (firOnly ? firs.filter((f) => f.code === firOnly) : firs);
+
+// The FIR outlines and their names
 function drawFirs() {
   mapLayers.firs.clearLayers();
   const style = { renderer: mapLayers.firRenderer, interactive: false, color: dayOn ? FIR_COLOR_NIGHT : FIR_COLOR, weight: 1.4, opacity: 0.85, fillColor: FIR_COLOR, fillOpacity: 0.06 };
-  firs.forEach((f) => L.geoJSON(f.geometry, style).addTo(mapLayers.firs));
+  firsShown().forEach((f) => L.geoJSON(f.geometry, style).addTo(mapLayers.firs));
   drawFirLabels();
 }
 
@@ -70,7 +86,7 @@ function drawFirLabels() {
   if (!firOn || !firs) return;
   const view = bigMap.getBounds(), named = bigMap.getZoom() >= 4.5;
   const claim = labelSpace(4);
-  [...firs].reverse().filter((f) => view.contains(f.label)).forEach((f) => {      // largest first
+  [...firsShown()].reverse().filter((f) => view.contains(f.label)).forEach((f) => {      // largest first
     const pt = bigMap.latLngToContainerPoint(f.label);
     const w = named ? Math.max(38, f.name.length * 7) : 38, h = named ? 30 : 15;
     if (!claim({ x: pt.x - w / 2, y: pt.y - h / 2, w, h })) return;
@@ -83,7 +99,7 @@ function drawFirLabels() {
 
 // The FIR at a position, or null
 const firAt = ({ lat, lng }) => (firOn && firs
-  ? firs.find((f) => f.boxes.some((b) => b.contains([lat, lng])) && ptInGeom([lng, lat], f.geometry)) : null) || null;
+  ? firsShown().find((f) => f.boxes.some((b) => b.contains([lat, lng])) && ptInGeom([lng, lat], f.geometry)) : null) || null;
 
 // Shade the FIR under the mouse and show its name
 function highlightFir(f, latlng) {

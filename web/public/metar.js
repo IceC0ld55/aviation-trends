@@ -70,17 +70,16 @@ function mtAge(rep) {
   if (min < 48 * 60) return `${Math.floor(min / 60)} h ${pad(min % 60)} min ago`;
   return "old report";
 }
-// How a flight category looks at the age of its report, on the map, in its panel and on the Saved page: the colour fades
-// for an hour, then grey means that updates have stopped and black that the airport has probably closed
+// How a flight category looks at the age of its report, on the map, in its panel and on the Saved page: the background
+// fades for an hour, then grey means that updates have stopped and black that the airport has probably closed
 function mtLook(category, epoch) {
   const min = Math.max(0, (Date.now() / 1000 - epoch) / 60);
-  if (min >= MT_CLOSED) return { down: true, style: "background:#11161c;color:#fff;border-color:#5b6876" };
-  if (min >= MT_DOWN) return { down: true, style: "background:#7b8794;color:#fff;border-color:#5b6876" };
+  if (min >= MT_CLOSED) return { down: true, style: "background:#11161c;color:#fff" };
+  if (min >= MT_DOWN) return { down: true, style: "background:#7b8794;color:#fff" };
   const cat = MT_CAT[category];
-  if (!cat) return { down: false, style: "background:#fff;color:#4a5560;border-color:#8a97a5" };
-  const part = 100 - 60 * Math.min(1, min / MT_FADED);
-  const ink = part > 80 ? "#fff" : `color-mix(in srgb, ${cat.color} 45%, #000)`;
-  return { down: false, style: `background:color-mix(in srgb, ${cat.color} ${Math.round(part)}%, #fff);color:${ink};border-color:${cat.color}` };
+  if (!cat) return { down: false, style: "background:#fff;color:#4a5560" };
+  const part = Math.round(100 - 55 * Math.min(1, min / MT_FADED));
+  return { down: false, style: `background:color-mix(in srgb, ${cat.color} ${part}%, #8d98a4);color:#fff` };      // towards grey, so that white text stays readable
 }
 // The sky when there are no layers. NSC reads as CAVOK, except when low visibility or weather would make that wrong
 function mtSkyText(rep) {

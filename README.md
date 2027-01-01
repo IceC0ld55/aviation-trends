@@ -13,6 +13,7 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
   past seven days can be laid over it.
 - **TAF:** an hour-by-hour table, with TEMPO, PROB and BECMG groups shown in the hours they apply to.
 - **Map:** airports, controlled airspace, SIGMETs, FIR outlines, waypoints and the day and night line.
+- **Waypoint:** pick any point on the map for its FIR, the five nearest airports with distance and direction, and the weather.
 - **Airports:** runways, frequencies, local time, a runway diagram with taxiways, and suggested VFR circuits.
 - **NOTAMs (for UK Airports ONLY):** decoded and sorted by how serious they are.
 
@@ -95,6 +96,8 @@ released under the project's MIT License.
 | Taxiways, built-up areas, map | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL |
 | FIR outlines | [VAT-Spy Data Project](https://github.com/vatsimnetwork/vatspy-data-project), CC BY-SA 4.0 |
 | UK NOTAMs and circuit rules | [NATS AIS](https://nats-uk.ead-it.com/) |
+| Place names | [Nominatim](https://nominatim.org), OpenStreetMap contributors, ODbL |
+| Weather at a picked point | [Open-Meteo](https://open-meteo.com), CC BY 4.0 |
 | City lights | [Natural Earth](https://www.naturalearthdata.com/) |
 
 The map uses [Leaflet](https://leafletjs.com). Sun times use the [SunCalc](https://github.com/mourner/suncalc) algorithm.

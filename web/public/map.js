@@ -45,7 +45,7 @@ function labelSpace(gap) {
 }
 
 // Short messages at the top of the map. Each layer has its own line; empty text removes it.
-const mapNotes = { day: "", fir: "", airspace: "", sigmet: "" };
+const mapNotes = { point: "", day: "", fir: "", airspace: "", sigmet: "" };
 function setMapNote(kind, text) {
   mapNotes[kind] = text;
   const el = $("#map-note");
@@ -82,6 +82,7 @@ function initBigMap() {
   // Leaflet stacks the top-left controls in this order, below the zoom buttons
   addFullscreenControl(bigMap, el);
   addDayControl();
+  addPointControl();
   addFirControl();
   addSigmetControl();
   addAirspaceControl();
@@ -641,6 +642,7 @@ function ptInGeom(pt, g) {
 
 // A click on the map lists everything at that point
 function onMapClick(e) {
+  if (pointOn) { openPoint(e.latlng); return; }
   const { lat, lng } = e.latlng;
   const sigmets = sigActive().filter((i) => i.shapes.some((s) => s.length >= 3 && ptInRing([lat, lng], s)));
   const airspaces = airData

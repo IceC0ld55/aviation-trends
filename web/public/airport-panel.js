@@ -9,7 +9,6 @@ function panelElement() {
   if (el) return el;
   el = L.DomUtil.create("aside", "ap-panel", bigMap.getContainer());
   el.id = "ap-panel";
-  el.setAttribute("aria-label", "Selected airport");
   el.inert = true;
   L.DomEvent.disableClickPropagation(el);
   L.DomEvent.disableScrollPropagation(el);
@@ -27,6 +26,8 @@ async function openPanel(ap) {
   const el = panelElement(), code = ap.icao || ap.ident;
   panelIdent = ap.ident;
   panelShown = null;
+  clearPoint();
+  el.setAttribute("aria-label", "Selected airport");
   markSelected();
   const go = (tab, label) => `<button type="button" class="pn-go" data-open-airport="${esc(code)}" data-open-tab="${tab}" title="${label}" aria-label="${label}: ${esc(code)}"></button>`;
   const head = (star, place, fir) => `
@@ -95,6 +96,7 @@ function panelAge(rep, min) {
 }
 
 function closePanel() {
+  clearPoint();
   panelIdent = null;
   panelShown = null;
   const el = $("#ap-panel");
@@ -114,5 +116,5 @@ function uncover(ap, el) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && panelIdent && activeTab === "map") closePanel();
+  if (e.key === "Escape" && (panelIdent || point) && activeTab === "map") closePanel();
 });
