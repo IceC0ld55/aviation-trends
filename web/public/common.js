@@ -19,7 +19,11 @@ const fmtDeg = (d) => (d == null ? "—" : `${pad(Math.round(d) % 360 || 360, 3)
 // Fetch JSON from our API. If the server reports a problem, its message becomes the error's message.
 async function getJson(url, options) {
   const res = await fetch(url, options);
-  const body = await res.json().catch(() => ({}));
+  const body = await res.json().catch((e) => {
+    if (e.name === "AbortError") throw e;              // cancelled halfway through the download
+    if (res.ok) throw new Error("the answer could not be read");
+    return {};
+  });
   if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
   return body;
 }

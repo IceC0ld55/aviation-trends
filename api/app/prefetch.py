@@ -1,4 +1,5 @@
-"""prefetch.py - downloads SIGMETs, and the METAR, TAF and past week of saved airports, before anybody asks for them.
+"""prefetch.py - downloads SIGMETs, the flight categories for the map, and the METAR, TAF and past week of saved
+airports, before anybody asks for them.
 
 At 00:00 UTC and every three hours after that. UK NOTAMs come as one file for all aerodromes: notam.py downloads it
 at the same times.
@@ -10,7 +11,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 
-from . import history, metar, taf, weatheralerts
+from . import history, mapwx, metar, taf, weatheralerts
 from .db import get_conn
 from .wxstore import SLOT_S, last_slot, log, prune, stored
 
@@ -49,7 +50,7 @@ def _round():
         conn.execute("DELETE FROM wx_saved WHERE seen_at < ? OR icao NOT IN (SELECT icao FROM wx_saved ORDER BY seen_at DESC LIMIT ?)",
                      (time.time() - SAVED_DAYS * 86400, SAVED_MAX))
         codes = [r["icao"] for r in conn.execute("SELECT icao FROM wx_saved ORDER BY seen_at DESC")]
-    return _download(weatheralerts.jobs() + _airport_jobs(codes))
+    return _download(weatheralerts.jobs() + mapwx.jobs() + _airport_jobs(codes))
 
 
 async def prefetch_loop():

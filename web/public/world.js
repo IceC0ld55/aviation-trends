@@ -15,6 +15,15 @@ function addFirControl() {
   addMapControl(firBtn, "topleft");
 }
 
+// Zoom out until the scale bar reads 300 km, unless the map already shows more than that. The bar is at most 100 pixels
+// long; 156.543 km is the width of one pixel at the equator at zoom 0.
+const FIR_SCALE_KM = 300;
+function zoomOutForFirs() {
+  const km = 156.543 * 100 * Math.cos(bigMap.getCenter().lat * RAD);
+  const zoom = Math.max(MAP_MIN_ZOOM, Math.floor(Math.log2(km / FIR_SCALE_KM) * 4) / 4);
+  if (bigMap.getZoom() > zoom) bigMap.setZoom(zoom);
+}
+
 // Switch the FIRs on or off. They are loaded once
 async function setFirs(on) {
   firOn = on;
@@ -28,6 +37,8 @@ async function setFirs(on) {
     bigMap.closePopup();
     return;
   }
+  if (airOn) setAirspace(false);          // airspace limits how far you can zoom out
+  zoomOutForFirs();
   try {
     if (!firs) firs = prepareFirs(await fetchLatest("firs", "/api/map/firs"));
     if (firOn) drawFirs();

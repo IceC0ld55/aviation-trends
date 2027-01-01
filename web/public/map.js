@@ -10,6 +10,7 @@ const mapTimers = {};
 const mapRequests = {};          // newest request per kind of data, so an older one can be cancelled
 
 let bigAirports = [];
+let aptCategory = {};            // flight category by ICAO code, of the airports with a recent METAR
 let airOn = false, airBtn = null, airStrip = null, airData = [];
 let wpData = [];
 let sigOn = false, sigBtn = null, sigItems = [], sigTimer = null;
@@ -99,6 +100,8 @@ function initBigMap() {
   bigMap.on("click", onMapClick);
   addWorldEvents();
   loadBigAirports();
+  loadCategories();
+  setInterval(() => { if (!$("#tab-map").hidden) loadCategories(); }, CAT_REFRESH_MS);
 }
 
 // Open the Map tab, zoomed in on one place (the airport page's map does this when you click it)
@@ -172,20 +175,33 @@ async function loadBigAirports() {
   }
 }
 
-// Airport markers. Where they would overlap, the bigger airport wins
+// The flight categories, which colour the airports. Without an answer the airports turn white, not an old colour
+const CAT_REFRESH_MS = 300000;
+async function loadCategories() {
+  const show = (body) => { aptCategory = body.categories; drawBigAirports(); };
+  try {
+    show(await getWeather("/api/map/categories", false, show));
+  } catch (e) {
+    show({ categories: {} });
+  }
+}
+
+// Airport markers, in the colour of the flight category. Where they would overlap, the bigger airport wins
 function drawBigAirports() {
   mapLayers.airports.clearLayers();
   const claim = labelSpace(3);
   bigAirports.forEach((ap) => {            // already ordered large -> medium -> small
     const tier = ap.type === "large_airport" ? "large" : ap.type === "medium_airport" ? "medium" : "small";
     const label = ap.iata || ap.icao || ap.ident;
+    const category = aptCategory[ap.icao || ap.ident];
+    const color = category ? ` has-cat" style="background:${MT_CAT[category].color}` : "";
     const w = label.length * 8 + 18, h = tier === "large" ? 24 : 21;
     const pt = bigMap.latLngToContainerPoint([ap.lat, ap.lon]);
     if (!claim({ x: pt.x - w / 2, y: pt.y - h / 2, w, h })) return;   // would overlap a bigger airport: shown when you zoom in
     L.marker([ap.lat, ap.lon], {
-      icon: L.divIcon({ className: "apt-wrap", html: `<div class="apt apt-${tier}" data-ident="${esc(ap.ident)}">${esc(label)}</div>`, iconSize: [w, h], iconAnchor: [w / 2, h / 2] }),
+      icon: L.divIcon({ className: "apt-wrap", html: `<div data-ident="${esc(ap.ident)}" class="apt apt-${tier}${color}">${esc(label)}</div>`, iconSize: [w, h], iconAnchor: [w / 2, h / 2] }),
       zIndexOffset: tier === "large" ? 300 : tier === "medium" ? 200 : 100,
-      title: ap.name,
+      title: category ? `${ap.name} · ${category}` : ap.name,
     }).on("click", () => openPanel(ap)).addTo(mapLayers.airports);
   });
   markSelected();
@@ -196,13 +212,13 @@ const AIR_ATTR = 'Airspace &copy; <a href="https://www.openaip.net">openAIP</a> 
 
 // text: for the legend. vfr: what it means for a VFR pilot, for the pop-up.
 const AIR_CLASS = {
-  A: { color: "#7b1fa2", fill: 0.16, w: 2,   text: "IFR only · ATC clearance, all traffic separated", vfr: "No VFR flight" },
-  B: { color: "#3949ab", fill: 0.16, w: 2,   text: "IFR + VFR · clearance, all traffic separated", vfr: "VFR needs a clearance" },
-  C: { color: "#d81b60", fill: 0.15, w: 2,   text: "IFR + VFR · clearance; VFR gets traffic info on VFR", vfr: "VFR needs a clearance" },
-  D: { color: "#1e88e5", fill: 0.15, w: 2.2, text: "IFR + VFR · clearance; traffic info between IFR and VFR", vfr: "VFR needs a clearance" },
-  E: { color: "#00897b", fill: 0.07, w: 1.5, text: "IFR controlled · VFR needs no clearance", vfr: "VFR needs no clearance" },
+  A: { color: "#7b1fa2", fill: 0.16, w: 2,   text: "IFR only", vfr: "No VFR flight" },
+  B: { color: "#3949ab", fill: 0.16, w: 2,   text: "Clearance, all traffic separated", vfr: "VFR needs a clearance" },
+  C: { color: "#d81b60", fill: 0.15, w: 2,   text: "Clearance, VFR separated from IFR", vfr: "VFR needs a clearance" },
+  D: { color: "#1e88e5", fill: 0.15, w: 2.2, text: "Clearance, VFR gets traffic info", vfr: "VFR needs a clearance" },
+  E: { color: "#00897b", fill: 0.07, w: 1.5, text: "No clearance needed for VFR", vfr: "VFR needs no clearance" },
   F: { color: "#6d4c41", fill: 0.10, w: 1.5, text: "Advisory service only (rare)", vfr: "Advisory service only" },
-  G: { color: "#78909c", fill: 0.02, w: 1.2, dash: "3 5", text: "Uncontrolled · faint outline, off to begin with", vfr: "Uncontrolled" },
+  G: { color: "#78909c", fill: 0.02, w: 1.2, dash: "3 5", text: "Uncontrolled", vfr: "Uncontrolled" },
 };
 const AIR_DRAW_ORDER = ["G", "E", "F", "A", "B", "C", "D"];      // first = drawn at the bottom
 
@@ -344,8 +360,6 @@ async function loadAirspace() {
     drawAirspace();
     setMapNote("airspace", body.count === 0 ? "No airspace data here. Add the country in Settings."
       : body.truncated ? `Only ${body.count} airspaces are shown. Zoom in to see them all.` : "");
-    const when = body.imported_at ? new Date(body.imported_at).toLocaleDateString("en-GB") : "unknown";
-    $("#air-imported").textContent = `Airspace data imported: ${when}.`;
   } catch (e) {
     if (e.name !== "AbortError" && airOn) setMapNote("airspace", `Could not load airspace: ${e.message}`);
   }
@@ -684,10 +698,13 @@ function sigmetRow(i) {
 function mapLegendHtml() {
   const row = (symbol, text) => `<div class="lg-row"><span class="lg-badge">${symbol}</span><span>${text}</span></div>`;
   const chip = (color, text) => `<span class="lg-chip" style="background:${color}">${esc(text)}</span>`;
+  const categories = [
+    ["VFR", "Visual"], ["MVFR", "Marginal visual"], ["IFR", "Instrument"], ["LIFR", "Low instrument"],
+  ].map(([k, text]) => row(chip(MT_CAT[k].color, k), text)).join("") + row('<span class="lg-chip lg-none">–</span>', "No recent METAR");
   const classes = Object.entries(AIR_CLASS).map(([k, c]) => row(chip(c.color, k), esc(c.text))).join("");
   const special = AIR_LEGEND.map((k) => {
     const sp = k === "para" ? AIR_PARA : AIR_SPECIAL[k];
-    return row(airBadgeHtml(sp), esc(sp.label));
+    return row(airBadgeHtml(sp), esc(sp.label.replace(/ \([A-Z]+\)$/, "")));      // the badge already shows the abbreviation
   }).join("");
   const waypoints = [
     [wpSymbol("rpp", true), "VFR reporting point (compulsory)"],
@@ -700,11 +717,10 @@ function mapLegendHtml() {
   return `
     <h2>Map legend</h2>
     <div class="lg-grid">
+      <div><h3>Airport weather</h3>${categories}</div>
       <div><h3>Airspace class</h3>${classes}</div>
       <div><h3>Special areas</h3>${special}</div>
       <div><h3>Waypoints</h3>${waypoints}</div>
-      <div><h3>SIGMET</h3>${hazards}<p class="muted note">A dashed outline has not started yet.</p></div>
-    </div>
-    <p class="muted note">Click the map to list everything at that point. FIR outlines are not official boundaries. Airspace heights are AGL, AMSL or flight level, as published. <span id="air-imported"></span></p>
-    <p class="muted note">Airspace: openAIP (CC BY-NC 4.0); add countries in Settings. SIGMETs: NOAA Aviation Weather Center. FIRs: VATSIM VAT-Spy Data Project and Wikipedia (CC BY-SA 4.0). Cities: Natural Earth. Planning aid only, not for navigation.</p>`;
+      <div><h3>SIGMET</h3>${hazards}${row('<span class="lg-dash"></span>', "Not started yet")}</div>
+    </div>`;
 }
