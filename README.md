@@ -1,4 +1,4 @@
-# Aviation dashboard
+# Aviation Dashboard
 
 A self-hosted website that puts the things a student pilot or aviation enthusiast looks up every day in one place:
 decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport in the world.
