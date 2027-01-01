@@ -10,11 +10,19 @@ function openAreas(latlng, hits) {
   resetPanel();
   const el = panelElement();
   el.setAttribute("aria-label", "Areas at this place");
-  el.classList.remove("small");
   areas = { ...hits, latlng, marker: L.circleMarker(latlng, { radius: 6, color: "#14202b", weight: 2, fillColor: "#f5c518", fillOpacity: 1, interactive: false }).addTo(bigMap) };
   const other = { sigmet: hits.airspaces, airspace: hits.sigmets }[areaTab], own = { sigmet: hits.sigmets, airspace: hits.airspaces }[areaTab];
   if (!own.length && other.length) areaTab = areaTab === "sigmet" ? "airspace" : "sigmet";      // start with the tab that has something
   drawAreas();
+  // The FIR, and the airport whose control zone this is, come from the server a moment later
+  const mine = areas;
+  if (airOn) {
+    getJson(`/api/point/control?lat=${latlng.lat.toFixed(4)}&lon=${latlng.lng.toFixed(4)}`).then((d) => {
+      if (areas !== mine) return;                        // closed, or another place was clicked
+      mine.control = d;
+      drawAreas();
+    }).catch(() => { /* the airspaces are there without it */ });
+  }
   el.classList.add("open");
   el.inert = false;
   uncover({ lat: latlng.lat, lon: latlng.lng }, el);
@@ -22,7 +30,8 @@ function openAreas(latlng, hits) {
 
 // With both layers on there are two tabs, otherwise one list
 function drawAreas() {
-  const { latlng, sigmets, airspaces, fir } = areas;
+  const { latlng, sigmets, airspaces, control } = areas;
+  const fir = areas.fir || (airOn && control ? control.fir : null);
   const lists = [
     sigOn && { id: "sigmet", title: "SIGMET", items: sigmets, row: sigmetRow, none: "No SIGMET at this place." },
     airOn && { id: "airspace", title: "Airspace", items: airspaces, row: airspaceRow, none: "No airspace at this place." },
@@ -32,13 +41,17 @@ function drawAreas() {
     <button type="button" role="tab" data-area-tab="${l.id}" aria-selected="${l === shown}">${l.title} <span>${l.items.length}</span></button>`).join("")}</div>`;
   const title = lists.length === 1 ? `${shown.title} <span class="muted">${shown.items.length}</span>` : lists.length ? "At this place" : "Flight information region";
   const el = panelElement();
-  el.classList.toggle("small", !lists.length);
+  el.classList.add("small");                               // as high as its content, up to the height of the map
+  // Only for airspaces in the list: the filter may hide the CTR
+  const airports = shown && shown.id === "airspace" && control
+    ? control.airports.filter((a) => a.airspaces.some((id) => airspaces.some((s) => s.id === id))) : [];
   el.innerHTML = `
     <section class="pn-sec pt-head">
       <div class="pn-top"><b class="pt-name">${title}</b><button type="button" class="dialog-x" data-panel-close aria-label="Close">×</button></div>
       <div class="muted">${latlng.lat.toFixed(4)}, ${latlng.lng.toFixed(4)}</div>
-      ${fir ? `<div>${esc(fir.name)}${/\bFIR\b/i.test(fir.name) ? "" : " FIR"} <span class="muted">(${esc(fir.code)})</span></div>` : ""}
+      ${fir ? `<div>${esc(firTitle(fir))} <span class="muted">(${esc(fir.code)})</span></div>` : ""}
     </section>${tabs}
+    ${airports.length ? `<div class="ar-apts"><h4>Airspace of</h4>${airports.map(pointAirport).join("")}</div>` : ""}
     ${shown ? `<div class="ar-list" tabindex="0">${shown.items.map(shown.row).join("") || `<p class="muted note">${shown.none}</p>`}</div>` : ""}`;
 }
 

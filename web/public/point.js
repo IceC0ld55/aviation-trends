@@ -15,9 +15,17 @@ function addPointControl() {
   addMapControl(pointBtn, "topleft");
 }
 
-// While it is on, a click on the map picks a point
+// While it is on, a click on the map picks a point, and the other layers are off and cannot be switched on
 function setPointMode(on) {
+  if (on) {
+    if (airOn) setAirspace(false);
+    if (sigOn) setSigmets(false);
+    if (firOn) setFirs(false);
+    setDaylight(false);
+    closePanel();
+  }
   pointOn = on;
+  [airBtn, sigBtn, firBtn, dayBtn].forEach((b) => { b.disabled = on; });
   setPressed(pointBtn, on);
   bigMap.getContainer().classList.toggle("picking", on);
   bigMap.closePopup();
@@ -74,18 +82,22 @@ function openPoint(latlng) {
   }, (e) => `<p class="muted note">${esc(e.message)}</p>`);
 }
 
-// The FIR and the nearest airports, each row a button
-function pointList({ fir, airports }) {
-  const firName = fir && (/\bFIR\b/i.test(fir.name) ? fir.name : `${fir.name} FIR`);
-  return `
-    ${fir ? `<button type="button" class="pt-row" data-point-fir="${esc(fir.code)}" aria-pressed="${firOnly === fir.code}" title="Show only this FIR on the map">
-      <span class="pt-text">${esc(firName)} <span class="muted">(${esc(fir.code)})</span></span><span class="pt-chip">FIR</span></button>`
-    : '<div class="pt-row"><span class="pt-text muted">No FIR here</span></div>'}
-    ${airports.map((a) => `
+// An airport in the sidebar, with an arrow that points to it. It opens the airport's page
+const pointAirport = (a) => `
     <button type="button" class="pt-row" data-open-airport="${esc(a.ident)}" title="${esc(a.name)}: ${esc(a.distance_nm)} NM ${esc(a.direction)}, bearing ${fmtDeg(a.bearing)}">
       <b class="pt-code">${esc(a.code)}</b><span class="pt-text">${esc(a.name)}</span>
-      <svg class="pt-dir" viewBox="0 0 24 24" width="18" height="18" role="img" aria-label="${esc(a.direction)}"><path d="M12 2l7 19-7-4.500L5 21z" fill="currentColor" transform="rotate(${Number(a.bearing)} 12 12)"/></svg>
-      <span class="pt-nm">${a.distance_nm < 10 ? a.distance_nm.toFixed(1) : Math.round(a.distance_nm)} NM</span></button>`).join("")}`;
+      <svg class="pt-dir" viewBox="0 0 24 24" width="18" height="18" role="img" aria-label="${esc(a.direction)}"><path d="M12 2l7 19-7-4.5L5 21z" fill="currentColor" transform="rotate(${Number(a.bearing)} 12 12)"/></svg>
+      <span class="pt-nm">${a.distance_nm < 10 ? a.distance_nm.toFixed(1) : Math.round(a.distance_nm)} NM</span></button>`;
+
+const firTitle = (fir) => (/\bFIR\b/i.test(fir.name) ? fir.name : `${fir.name} FIR`);
+
+// The FIR and the nearest airports, each row a button
+function pointList({ fir, airports }) {
+  return `
+    ${fir ? `<button type="button" class="pt-row" data-point-fir="${esc(fir.code)}" aria-pressed="${firOnly === fir.code}" title="Show only this FIR on the map">
+      <span class="pt-text">${esc(firTitle(fir))} <span class="muted">(${esc(fir.code)})</span></span><span class="pt-chip">FIR</span></button>`
+    : '<div class="pt-row"><span class="pt-text muted">No FIR here</span></div>'}
+    ${airports.map(pointAirport).join("")}`;
 }
 
 // The general weather at the point

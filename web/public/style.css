@@ -261,6 +261,8 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .map-btn, .air-tile, .map-legend-btn { display: flex; align-items: center; justify-content: center; padding: 0; border: none; cursor: pointer; font: 700 13px system-ui, sans-serif; }
 .map-btn { width: 30px; height: 30px; background: #fff; color: #4a5560; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); }
 .map-btn:hover { background: #f1f1f1; }
+.map-btn:disabled, .map-btn:disabled:hover { background: #e3e7ea; color: #a5afb8; cursor: not-allowed; }
+.map-btn:disabled svg { opacity: 0.45; }
 .map-btn.on { background: #0b6bcb; color: #fff; }
 .map-btn.on:hover { background: #0a5cb0; }
 .map-btn:focus-visible, .air-tile:focus-visible, .map-legend-btn:focus-visible { outline: 2px solid #0b6bcb; outline-offset: 1px; }
@@ -300,7 +302,7 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .asp-badge svg, .asp-badge img { display: block; }
 
 /* ---------- Map tab: the sidebar with the SIGMETs and airspaces at a place ---------- */
-.ap-panel.small { height: auto; }
+.ap-panel.small { height: auto; max-height: calc(100% - 44px); }
 .ap-panel.small .pn-wx { display: none; }
 .ar-tabs { flex: none; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
 .ar-tabs button { padding: 0.55rem 0; background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; transition: background 0.15s; }
@@ -308,8 +310,11 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .ar-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--text); }
 .ar-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .ar-tabs span { margin-left: 0.2rem; padding: 0 0.4rem; border-radius: 999px; background: var(--line); font-size: 0.8em; }
-.ar-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; font: 13px/1.4 system-ui, sans-serif; }
-.ar-list > .note { padding: 0 1.1rem; }
+.ar-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; font: 13px/1.4 system-ui, sans-serif; }
+.ar-list > .note { margin: 0; padding: 0.7rem 1.1rem; }
+.ar-apts { flex: none; border-top: 1px solid var(--line); }
+.ar-apts h4 { margin: 0; padding: 0.5rem 1.1rem 0; font-size: 0.72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.ar-apts .pt-row { height: 2.6rem; border: none; }
 .mp-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 0.15rem 0.65rem; align-items: start; padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); }
 .mp-chip { display: flex; align-items: center; justify-content: center; height: 28px; border-radius: 6px; background: var(--c); color: #fff; font-weight: 700; font-size: 11px; }
 .mp-main > b { overflow-wrap: anywhere; }
