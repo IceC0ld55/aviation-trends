@@ -10,23 +10,22 @@
 </head>
 <body>
   <header>
-    <a id="brand" class="brand" href="/airport" title="Airport">
+    <a id="brand" class="brand" href="/dashboard" title="Dashboard">
       <svg class="brand-ico" data-sketch="icons/logo" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 4c1.1 0 1.8 1.2 1.8 2.6V12l9.2 5.6v2.4l-9.2-2.6v5.3l2.8 2v2.2L16 26l-4.6 1v-2.2l2.8-2v-5.3L5 20v-2.4l9.2-5.6V6.6C14.2 5.2 14.9 4 16 4z"/></svg>
       <span id="brand-text">Aviation</span>
     </a>
 
     <nav id="tabs">
+      <div class="nav-item has-active">
+        <button class="nav-main active" data-tab="dashboard">Dashboard</button>
+      </div>
       <div class="nav-item">
         <button class="nav-main" data-tab="map">Map</button>
       </div>
 
-      <div class="nav-item has-menu has-active">
-        <button class="nav-main active" data-tab="airport">Airport <span class="caret">&#9662;</span></button>
-        <div class="menu">
-          <button data-tab="saved">Saved</button>
-        </div>
+      <div class="nav-item">
+        <button class="nav-main" data-tab="airport">Airport</button>
       </div>
-
       <div class="nav-item">
         <button class="nav-main" data-tab="metar">METAR</button>
       </div>
@@ -54,18 +53,19 @@
   </header>
 
   <main>
+    <section id="tab-dashboard" class="tab"><span class="page-pic" data-sketch="pictures/dashboard"></span><div id="dash-root"></div></section>
+
     <section id="tab-map" class="tab" hidden>
       <div id="big-map" class="bigmap"></div>
       <div id="map-legend" class="card map-legend"></div>
     </section>
 
-    <section id="tab-airport" class="tab">
+    <section id="tab-airport" class="tab" hidden>
       <div class="card ap-head">
         <div class="ap-title" id="ap-title"><span class="airport-name muted">Airport</span></div>
       </div>
       <div id="airport-result"></div>
     </section>
-    <section id="tab-saved" class="tab" hidden><span class="page-pic" data-sketch="pictures/saved"></span><div id="saved-root"></div></section>
 
     <section id="tab-metar" class="tab" hidden><div id="metar-root"></div></section>
     <section id="tab-taf" class="tab" hidden><div id="taf-root"></div></section>
@@ -93,6 +93,7 @@
   <script src="/map.js"></script>
   <script src="/world.js"></script>
   <script src="/saved.js"></script>
+  <script src="/dashboard.js"></script>
   <script src="/trend.js"></script>
   <script src="/airport-panel.js"></script>
   <script src="/point.js"></script>

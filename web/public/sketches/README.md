@@ -38,4 +38,4 @@ Small, so keep them simple. Icons keep their own colours. All are square unless 
 
 ## pictures
 
-Larger pictures at the top of pages that are still nearly empty: `radar`, `history`, `saved`.
+Larger pictures at the top of pages that are still nearly empty: `radar`, `history`, `dashboard`.

@@ -70,7 +70,7 @@ function mtAge(rep) {
   if (min < 48 * 60) return `${Math.floor(min / 60)} h ${pad(min % 60)} min ago`;
   return "old report";
 }
-// How a flight category looks at the age of its report, on the map, in its panel and on the Saved page: the background
+// How a flight category looks at the age of its report, on the map, in its panel and on the dashboard: the background
 // fades for an hour, then grey means that updates have stopped and black that the airport has probably closed
 function mtLook(category, epoch) {
   const min = Math.max(0, (Date.now() / 1000 - epoch) / 60);
@@ -302,7 +302,7 @@ function mtWindCard(rep, ends, end, best) {
     </div>`;
 }
 
-// The weather at a glance, for the map's airport panel and the Saved page
+// The weather at a glance, for the map's airport panel and the dashboard
 function mtConditions(rep) {
   const look = mtLook(rep.flight_category, rep.obs_epoch);
   const dot = (cat, known = true) => `<i style="background:${look.down || !known ? MT_NO_CAT.color : MT_CAT[cat].color}"></i>`;
@@ -607,7 +607,7 @@ function mtHeader(a, st) {
   let right = "";
   if (st.status === "ok") {
     const opts = st.reports.map((r, i) => `<option value="${i}"${i === st.selected ? " selected" : ""}>${i === 0 ? "Latest · " : ""}${esc(mtObsLabel(r))}</option>`).join("");
-    right = `<div class="mt-obs"><span id="mt-age" class="mt-age">${esc(mtAge(st.reports[st.selected] || st.reports[0]))}</span><select id="mt-obs" aria-label="Observation time">${opts}</select></div>`;
+    right = `<div class="mt-obs">${minButton(st.reports[st.selected] || st.reports[0], current.runways)}<span id="mt-age" class="mt-age">${esc(mtAge(st.reports[st.selected] || st.reports[0]))}</span><select id="mt-obs" aria-label="Observation time">${opts}</select></div>`;
   }
   return airportHeader(a, right);
 }
@@ -618,7 +618,6 @@ function mtBody(rep) {
   const { end, best } = mtPickEnd(ends, rep, metarState.rwy);
   return `
     ${mtBoxes(rep)}
-    ${minCard(rep, current.runways, metarState.rwy, metarState.icao)}
     <div class="mt-grid">
       ${mtWindCard(rep, ends, end, best)}
       <div class="card">

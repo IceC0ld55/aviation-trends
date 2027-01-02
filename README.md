@@ -7,10 +7,10 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 
 ## What it does
 
+- **Dashboard:** your saved airports with their current weather. Beside each one you see whether it is within your personal
+  minimums for wind, gusts, crosswind, visibility and ceiling, now and for the next 12 hours. Every aircraft can have its own limits.
 - **METAR:** decodes the raw report into flight category, crosswind and headwind for the best runway, cloud layers,
   sun times, QFE, density altitude and carburettor icing risk.
-- **Personal minimums:** set your own limits for wind, gusts, crosswind, visibility and ceiling. Every METAR is compared with
-  them, and so are the next 12 hours of the TAF.
 - **Trends:** click a card to see the day as a graph, continued by the TAF as a dotted line. For saved airports the
   past seven days can be laid over it.
 - **TAF:** an hour-by-hour table, with TEMPO, PROB and BECMG groups shown in the hours they apply to.

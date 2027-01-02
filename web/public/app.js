@@ -5,9 +5,9 @@ let current = null;      // last /api/airports response
 
 // ---------- Tabs, URLs and page chrome ----------
 const AIRPORT_TABS = new Set(["airport", "metar", "taf"]);   // tabs that belong to one airport
-const FIXED_PATHS = { map: "/map", saved: "/saved", radar: "/radar", history: "/radar/history", settings: "/settings" };
-const TAB_TITLES = { map: "Map", airport: "Airport", metar: "METAR", taf: "TAF", radar: "Radar", history: "Radar history", saved: "Saved airports", settings: "Settings" };
-let activeTab = "airport";
+const FIXED_PATHS = { dashboard: "/dashboard", map: "/map", radar: "/radar", history: "/radar/history", settings: "/settings" };
+const TAB_TITLES = { dashboard: "Dashboard", map: "Map", airport: "Airport", metar: "METAR", taf: "TAF", radar: "Radar", history: "Radar history", settings: "Settings" };
+let activeTab = "dashboard";
 const DEFAULT_AIRPORT = "EDDM";   // opened when an airport page has nothing loaded yet
 let loadSeq = 0;         // lets a newer airport lookup win over an older one still in flight
 
@@ -46,11 +46,10 @@ function parsePath(pathname) {
     try { return decodeURIComponent(x); } catch (e) { return x; }
   });
   const [a, b] = seg;
-  if (!a) return { tab: "airport", code: null };
   if (a === "radar" && b === "history") return { tab: "history", code: null };
   if (AIRPORT_TABS.has(a)) return { tab: a, code: b ? b.toUpperCase() : null };
   if (FIXED_PATHS[a] === `/${a}`) return { tab: a, code: null };
-  return { tab: "airport", code: null };
+  return { tab: "dashboard", code: null };          // also "/", and the old /saved
 }
 
 // Change the address bar without loading a page
@@ -106,7 +105,7 @@ function showTab(name) {
   if (name === "settings") renderSettings();
   if (name === "metar") metarShown();
   if (name === "taf") tafShown();
-  if (name === "saved") renderSaved();
+  if (name === "dashboard") dashboardShown();
   updateChrome();
 }
 
@@ -136,7 +135,7 @@ document.querySelectorAll("#tabs .nav-item").forEach((item) =>
 $("#brand").addEventListener("click", (e) => {
   if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // let "open in new tab" work
   e.preventDefault();
-  navTo("airport");
+  navTo("dashboard");
 });
 $("#settings-btn").addEventListener("click", () => navTo("settings"));
 
@@ -513,12 +512,12 @@ document.addEventListener("click", (e) => {
 async function applyRoute() {
   const r = parsePath(location.pathname);
   showTab(r.tab);
-  if (!AIRPORT_TABS.has(r.tab)) return;
+  if (!AIRPORT_TABS.has(r.tab)) { setUrl(pathFor(r.tab), true); return; }
   const code = r.code || (current ? currentIcao() : DEFAULT_AIRPORT);
   if (!hasCode(code)) {
     if (!(await loadAirport(code))) return;          // unknown airport: leave the URL as typed
   }
-  setUrl(pathFor(r.tab), true);                      // tidy up: "/" or an IATA code becomes /airport/EDDM
+  setUrl(pathFor(r.tab), true);                      // tidy up: an IATA code becomes /airport/EDDM
 }
 window.addEventListener("popstate", applyRoute);
 
