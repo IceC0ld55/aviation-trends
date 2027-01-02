@@ -1,4 +1,4 @@
-// UK NOTAMs: a pop-up opened from the METAR tab and from the dashboard. The data is the bulletin that NATS publishes, refreshed every 3 hours.
+// UK NOTAMs: a pop-up opened from the METAR tab and from the dashboard. The data is the bulletin that NATS publishes, refreshed every hour.
 // Loaded after metar.js and before app.js. Helpers from both ($, esc, current, pad, ...) are used inside functions.
 
 const NF_SEV = {

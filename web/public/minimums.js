@@ -92,7 +92,7 @@ function minChecks(s, runways) {
     ceiling: () => minCeiling(s),
   };
   return MIN_LIMITS.filter((l) => found[l.key] && limits[l.key] != null).map((l) => {
-    const limit = limits[l.key], got = found[l.key]() || { value: null, text: "—", note: "not reported" };
+    const limit = limits[l.key], got = found[l.key]() || { value: null, text: "—", note: "Not Reported" };
     const ok = got.value == null ? null : l.most ? got.value <= limit : got.value >= limit;
     return { key: l.key, label: l.label, limit: `${l.most ? "max" : "min"} ${fmtLimit(limit)} ${l.unit}`, text: got.text, note: got.note || "", ok };
   });
@@ -103,7 +103,7 @@ const fmtLimit = (n) => (Number.isInteger(n) ? fmtNum(n) : String(n));
 const minResult = (checks) => (checks.some((c) => c.ok === false) ? "out" : checks.some((c) => c.ok == null) ? "unknown" : "in");
 // The mark in a coloured circle. The shapes are drawn, because the characters of a font do not sit in the middle
 const MIN_SHAPES = { in: "M6.5 12.6l3.6 3.6 7.4-8.2", out: "M7.6 7.6l8.8 8.8M16.4 7.6l-8.8 8.8", some: "M6 13.6C8 9.6 10 10 12 12s4 2.4 6-1.6",
-  info: "M12 11v6M12 7v.01", unknown: "M9.2 9.4a2.8 2.8 0 1 1 4.4 2.3c-1 .7-1.6 1.2-1.6 2.3M12 17.4v.01" };
+  none: "M7.5 12h9", info: "M12 11v6M12 7v.01", unknown: "M9.2 9.4a2.8 2.8 0 1 1 4.4 2.3c-1 .7-1.6 1.2-1.6 2.3M12 17.4v.01" };
 function minMark(state, label = "") {
   return `<i class="min-mark ${state}"${label ? ` role="img" title="${esc(label)}" aria-label="${esc(label)}"` : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${MIN_SHAPES[state] || MIN_SHAPES.unknown}"/></svg></i>`;
 }

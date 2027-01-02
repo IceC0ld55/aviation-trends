@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
     """Runs code at app startup (before `yield`) and shutdown (after `yield`).
 
     Startup makes sure the database tables exist and starts the background jobs:
-    the three-hourly downloads of weather and UK NOTAMs, and the METARs for the map.
+    the three-hourly download of weather, the hourly one of UK NOTAMs, and the METARs for the map.
     """
     init_db()
     init_store()

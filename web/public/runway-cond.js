@@ -14,7 +14,7 @@ const RC_CODES = [
   [1, "Poor", "Ice"],
   [0, "Less than poor", "Wet ice, snow on top of ice, water on top of compacted snow"],
 ];
-const RC_COVER = [["NR", "not reported, or less than 10%"], ["25", "10–25%"], ["50", "26–50%"], ["75", "51–75%"], ["100", "76–100%"]];
+const RC_COVER = [["NR", "Not Reported, or less than 10%"], ["25", "10–25%"], ["50", "26–50%"], ["75", "51–75%"], ["100", "76–100%"]];
 const RC_SURFACES = {
   Dry: "no water, snow or ice", Damp: "the surface has changed colour because of moisture",
   Wet: "visible dampness, or water up to 3 mm deep", "Standing water": "water deeper than 3 mm", "Slippery wet": "wet, with less grip than normal because of the surface itself",
@@ -50,14 +50,17 @@ function rcPick(reports, rep, runways) {
   return (groups.find((g) => g.length) || []).reduce((worst, r) => (worst && rank(worst) <= rank(r) ? worst : r), null);
 }
 
-const rcSurfaces = (r) => [...new Set(r.parts ? r.parts.map((p) => p.surface || "not reported") : [r.surface || "Surface not reported"])]
-  .map((t, i) => (i ? t.toLowerCase() : t)).join(", ");
+const rcSurfaces = (r) => [...new Set(r.parts ? r.parts.map((p) => p.surface || "Not Reported") : [r.surface || "Not Reported"])]
+  .map((t, i) => (i && t !== "Not Reported" ? t.toLowerCase() : t)).join(", ");
 const rcCodes = (r) => (r.parts ? r.parts.map((p) => p.code ?? "NR").join("/") : "");
+
+// Can there be a report at all? Yes for the UK, and for an airport that has the runway in its METAR
+const rcSource = (data) => !!data && (data.uk || data.reports.length > 0);
 
 // The runway as one more check, like those of minChecks(). ok is undefined when there is nothing to judge: no limit, or no report
 function rcCheck(code, rep, runways) {
   const limit = minAircraft().limits.runway, known = rcData[code], data = known && known.data;
-  const check = { key: "runway", label: "Runway", limit: limit == null ? "" : `min ${fmtLimit(limit)}`, note: "", text: data ? "No report" : "—", ok: undefined };
+  const check = { key: "runway", label: "Runway", limit: limit == null ? "" : `min ${fmtLimit(limit)}`, note: "", text: !data ? "—" : rcSource(data) ? "Not Reported" : "No Source", ok: undefined };
   const r = data && rcPick(data.reports, rep, runways);
   if (!r) return check;
   const ok = limit == null ? undefined : r.closed ? false : r.least == null ? null : r.least < limit ? false : r.complete ? true : null;
@@ -74,11 +77,13 @@ function minNow(code, rep, runways) {
   return runway.ok === undefined ? checks : [...checks, runway];
 }
 
-// The cell on the dashboard. It opens the pop-up
+// The cell on the dashboard. It opens the pop-up, unless there is no source and so nothing to explain
 function rcCell(code, rep, runways) {
-  const c = rcCheck(code, rep, runways), state = c.ok === undefined ? "info" : c.ok == null ? "unknown" : c.ok ? "in" : "out";
-  return `<button type="button" class="min-cell rc-cell ${state}" data-rc-open="${esc(code)}" title="What this means">${minMark(state)}
-    <span><span class="muted">Runway${c.note ? ` · ${esc(c.note)}` : ""}</span><span class="rc-line"><b>${esc(c.text)}</b> <span class="muted">${esc(c.limit)}</span></span></span></button>`;
+  const c = rcCheck(code, rep, runways), open = rcSource((rcData[code] || {}).data);
+  const state = !open ? "none" : c.ok === undefined ? "info" : c.ok == null ? "unknown" : c.ok ? "in" : "out";
+  const [tag, attrs] = open ? ["button", ` type="button" data-rc-open="${esc(code)}" title="What this means"`] : ["div", ""];
+  return `<${tag} class="min-cell rc-cell ${state}"${attrs}>${minMark(state)}
+    <span><span class="muted">Runway${c.note ? ` · ${esc(c.note)}` : ""}</span><span class="rc-line"><b>${esc(c.text)}</b> <span class="muted">${open ? esc(c.limit) : ""}</span></span></span></${tag}>`;
 }
 
 // ---------- The pop-up ----------
@@ -103,8 +108,7 @@ function rcRender(code) {
   const codes = new Set(parts.map((p) => p.code)), covers = new Set(parts.filter((p) => "code" in p).map((p) => String(p.cover ?? "NR")));
   const seen = [...new Set(parts.map((p) => p.surface))].filter((t) => RC_SURFACES[t]);
   const none = !data ? "The runway conditions are not available right now."
-    : data.uk ? "There is no runway report for this airport in the UK bulletin. Reports are sent when a runway is wet or contaminated, but not by every airfield, so this does not prove that it is dry."
-      : "This airport publishes no runway report that is freely available. That does not mean the runway is dry.";
+    : "There is no runway report for this airport in the UK bulletin. Reports are sent when a runway is wet or contaminated, but not by every airfield, so this does not prove that it is dry.";
   const source = !reports.length ? "" : data.source === "SNOWTAM"
     ? `SNOWTAM in the NATS bulletin of ${esc(nfT(Date.parse(data.issued) / 1000))}. ` : "Runway group in the METAR, which has no condition code. ";
   $("#runway-dialog").innerHTML = `

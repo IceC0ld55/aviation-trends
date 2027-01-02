@@ -265,7 +265,7 @@ function mtWindText(w) {
   if (w.calm) return "Calm";
   const gust = w.gust_kt ? `, gusting ${w.gust_kt} kt` : "";
   if (w.variable) return `Variable at ${w.speed_kt} kt${gust}`;
-  return w.dir == null ? "Wind not reported" : `${fmtDeg(w.dir)} at ${w.speed_kt} kt${gust}`;
+  return w.dir == null ? "Wind Not Reported" : `${fmtDeg(w.dir)} at ${w.speed_kt} kt${gust}`;
 }
 
 // The card with the compass on the left; beside it the wind components, the clock and the runway buttons
@@ -520,12 +520,12 @@ function mtCardColor(rep, kind) {
 function mtBoxes(rep) {
   const cat = MT_CAT[rep.flight_category] || MT_NO_CAT;
   const wx = (rep.weather || []).map((x) => x.text);
-  const catSub = wx.join(" · ") || (rep.flight_category === "VFR" ? "No restrictions" : rep.flight_category ? "No significant weather" : "Visibility not reported");
+  const catSub = wx.join(" · ") || (rep.flight_category === "VFR" ? "No restrictions" : rep.flight_category ? "No significant weather" : "Visibility Not Reported");
 
   const w = rep.wind || {};
   let wVal, wDir, wSub = "";
   if (w.calm) { wVal = "Calm"; wDir = "0 kt"; }
-  else if (w.speed_kt == null) { wVal = "—"; wDir = "Not reported"; }
+  else if (w.speed_kt == null) { wVal = "—"; wDir = "Not Reported"; }
   else {
     wVal = `${w.speed_kt} kt`;
     wDir = w.variable ? "Variable" : fmtDeg(w.dir);

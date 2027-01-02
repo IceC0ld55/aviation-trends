@@ -3,6 +3,8 @@
 :root {
   --bg: #0f1720; --panel: #182430; --line: #2a3a4a;
   --text: #e6edf3; --muted: #8aa0b3; --accent: #4cc2ff; --amber: #f5c518;
+  /* Every scroll bar: see-through, with a handle made from the text colour, so it suits any colours from the settings */
+  scrollbar-color: color-mix(in srgb, var(--text) 35%, transparent) transparent;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }   /* keep: stops flex/grid rules from un-hiding tabs */
@@ -309,7 +311,7 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .ar-tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--text); }
 .ar-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .ar-tabs span { margin-left: 0.2rem; padding: 0 0.4rem; border-radius: 999px; background: var(--line); font-size: 0.8em; }
-.ar-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; font: 13px/1.4 system-ui, sans-serif; }
+.ar-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; font: 13px/1.4 system-ui, sans-serif; }
 .ar-list > .note { margin: 0; padding: 0.7rem 1.1rem; }
 .ar-apts { flex: none; border-top: 1px solid var(--line); }
 .ar-apts .pt-row { height: 2.6rem; border: none; }
@@ -700,8 +702,10 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 @media (max-width: 560px) { .min-hours { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Runway conditions: the cell, and the pop-up behind it */
-.rc-cell { margin: -0.3rem -0.5rem; padding: 0.3rem 0.5rem; background: none; border: none; border-radius: 8px; color: inherit; font: inherit; line-height: 1.35; text-align: left; cursor: pointer; transition: background 0.15s; }
-.rc-cell:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.rc-pop { width: min(720px, calc(100vw - 2rem)); }
+.rc-cell { margin: -0.3rem -0.5rem; padding: 0.3rem 0.5rem; background: none; border: none; border-radius: 8px; color: inherit; font: inherit; line-height: 1.35; text-align: left; transition: background 0.15s; }
+button.rc-cell { cursor: pointer; }
+button.rc-cell:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .rc-line { display: block; }
 .rc h3 { margin: 1rem 0 0.4rem; font-size: 0.95rem; }
 .rc p { margin: 0.7rem 0; font-size: 0.85rem; line-height: 1.45; }
@@ -713,7 +717,7 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .rc-table th { color: inherit; font-size: inherit; font-weight: 600; text-transform: none; letter-spacing: normal; }
 .rc-table thead th { color: var(--muted); font-weight: 400; }
 .rc-key td:first-child { width: 2.4rem; }
-.rc-key th { width: 8rem; }
+.rc-key th { width: 9.5rem; }
 .rc .now { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .rc-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; height: 1.5rem; padding: 0 0.3rem; border-radius: 5px; background: #6c7a89; color: #fff; font-style: normal; font-weight: 700; }
 .rc-chip.c6, .rc-chip.c5 { background: #24804a; }
@@ -734,7 +738,7 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .min-name input::placeholder { color: var(--muted); font-weight: 400; }
 .min-name > button { flex: none; width: 2.2rem; height: 2.2rem; background: none; border: none; border-radius: 6px; color: var(--muted); font-size: 1.1rem; cursor: pointer; }
 .min-name > button:hover { background: var(--line); color: var(--text); }
-.min-types { position: absolute; top: 100%; left: 0; right: 0; z-index: 2; max-height: 232px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 0 0 8px 8px; box-shadow: 0 10px 24px rgba(0,0,0,0.5); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.min-types { position: absolute; top: 100%; left: 0; right: 0; z-index: 2; max-height: 232px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 0 0 8px 8px; box-shadow: 0 10px 24px rgba(0,0,0,0.5); scrollbar-width: thin; }
 .min-types p { padding: 0 0.8rem; }
 .min-types button { display: flex; align-items: baseline; gap: 0.7rem; width: 100%; padding: 0.5rem 0.8rem; background: none; border: none; color: var(--text); font: inherit; font-size: 0.9rem; text-align: left; cursor: pointer; }
 .min-types button b { flex: none; width: 5.6rem; }
@@ -763,7 +767,7 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .jr-units button { padding: 0.15rem 0.6rem; font-size: 0.78rem; }
 .ap-panel .pn-top .jr-units + .dialog-x { margin-left: 0.9rem; }
 .jr-freq { background: #0d47a1; color: #fff; }
-.jr-list { flex: 0 1 auto; min-height: 5rem; overflow-y: auto; padding: 0.5rem 1.1rem; border-top: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line) transparent; font-size: 0.88rem; }
+.jr-list { flex: 0 1 auto; min-height: 5rem; overflow-y: auto; padding: 0.5rem 1.1rem; border-top: 1px solid var(--line); scrollbar-width: thin; font-size: 0.88rem; }
 .jr-list .note { margin: 0.3rem 0; }
 .jr-stop { display: flex; align-items: center; gap: 0.4rem; min-height: 1.8rem; }
 .jr-no { flex: none; display: flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: #f5c518; color: #14202b; font-size: 0.75rem; font-weight: 700; }

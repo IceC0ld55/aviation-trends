@@ -349,7 +349,7 @@ function windText() {
   const gust = wind.gust_kt ? `, gusting ${wind.gust_kt} kt` : "";
   const time = wind.time ? ` · ${wind.time}` : "";
   if (wind.calm) return `Calm${time}`;
-  if (wind.dir == null) return `${wind.variable ? "Variable" : "Direction not reported"}, ${wind.speed_kt ?? "—"} kt${gust}${time}`;
+  if (wind.dir == null) return `${wind.variable ? "Variable" : "Direction Not Reported"}, ${wind.speed_kt ?? "—"} kt${gust}${time}`;
   return `${fmtDeg(wind.dir)} at ${wind.speed_kt} kt${gust}${time}`;
 }
 

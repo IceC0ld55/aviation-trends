@@ -1,6 +1,6 @@
 """NOTAMs for UK aerodromes, from the pre-flight information bulletin (PIB) that NATS publishes as one XML file.
 
-The file is downloaded at 00:00 UTC and every three hours after that, and kept in the data folder, so restarts do not download it again.
+NATS renews the file about a minute after every full hour. It is downloaded three minutes past, and kept in the data folder, so restarts do not download it again.
 """
 import asyncio
 import logging
@@ -16,13 +16,13 @@ from fastapi import APIRouter, HTTPException
 
 from .common import KM_PER_NM, distance_km, fetch
 from .db import get_conn
-from .wxstore import SLOT_S, last_slot
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
 
 PIB_URL = "https://pibs.nats.co.uk/operational/pibs/PIB.xml"
 PIB_FILE = Path(os.environ.get("DB_PATH", "/data/aviation.db")).parent / "uk_pib.xml"
+SLOT_S, PAST_S = 3600, 180    # every hour, at three minutes past
 RETRY_S = 600                 # after a failed download
 MAX_BYTES = 30_000_000
 NEAR_NM = 10                  # airspace warnings are listed when their area comes this close to the aerodrome
@@ -105,6 +105,11 @@ SEV_RANK = {"closed": 0, "unserviceable": 1, "limited": 2, "activity": 3, "work"
 
 
 # ---------- download ----------
+def last_slot():
+    """When the latest scheduled download was due."""
+    return (time.time() - PAST_S) // SLOT_S * SLOT_S + PAST_S
+
+
 def file_age():
     """Age of the downloaded file in seconds; infinite if there is none."""
     try:
