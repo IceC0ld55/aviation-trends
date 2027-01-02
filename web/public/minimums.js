@@ -12,7 +12,12 @@ const MIN_LIMITS = [
   { key: "visibility", label: "Visibility", unit: "km", most: false, min: 0.1, max: 10, step: 0.1 },
   { key: "ceiling", label: "Ceiling", unit: "ft", most: false, min: 100, max: 20000, step: 100 },
 ];
-const MIN_HOURS = 12;                             // how far the forecast row looks ahead
+// What the journey planner takes over from an aircraft. The fuel burn is stored in litres
+const MIN_SPECS = [
+  { key: "cruise", label: "Cruise speed", unit: "kt", min: 20, max: 700 },
+  { key: "burn", label: "Fuel burn", unit: "L/h", min: 0.1, max: 20000 },
+];
+const MIN_HOURS = 6;                              // how far the forecast row looks ahead
 
 // A number inside the allowed range, or null for "do not check this"
 function minNumber(limit, value) {
@@ -23,15 +28,16 @@ function minNumber(limit, value) {
 // ---------- Aircraft ----------
 // Every aircraft has its own limits. The chosen one counts on the whole site
 const AC_MAX = 8;
-let aircraft = [];                                // [{id, name, limits: {wind, gust, ...}}], never empty
+let aircraft = [];                                // [{id, name, limits: {wind, gust, ...}, specs: {cruise, burn}, demo}], never empty
 let aircraftId = null;                            // the chosen one
-const minLimits = (from) => Object.fromEntries(MIN_LIMITS.map((l) => [l.key, minNumber(l, (from || {})[l.key])]));
+const minNumbers = (fields, from) => Object.fromEntries(fields.map((l) => [l.key, minNumber(l, (from || {})[l.key])]));
+const minLimits = (from) => minNumbers(MIN_LIMITS, from), minSpecs = (from) => minNumbers(MIN_SPECS, from);
 
 (function loadAircraft() {
   const old = loadStored(AC_KEY, {});
   aircraft = (Array.isArray(old.list) ? old.list : []).filter((a) => a && a.id).slice(0, AC_MAX)
-    .map((a) => ({ id: String(a.id), name: String(a.name || "Aircraft").slice(0, 12), limits: minLimits(a.limits) }));
-  if (!aircraft.length) aircraft = [{ id: "1", name: "My aircraft", limits: minLimits(loadStored(MIN_KEY, {})) }];      // the limits from before there were aircraft
+    .map((a) => ({ id: String(a.id), name: String(a.name || "Aircraft").slice(0, 12), limits: minLimits(a.limits), specs: minSpecs(a.specs), demo: Number(a.demo) || null }));
+  if (!aircraft.length) aircraft = [{ id: "1", name: "My aircraft", limits: minLimits(loadStored(MIN_KEY, {})), specs: minSpecs(), demo: null }];      // the limits from before there were aircraft
   aircraftId = aircraft.some((a) => a.id === old.active) ? old.active : aircraft[0].id;
 })();
 
@@ -108,11 +114,13 @@ function minVerdict(rep, checks) {
   }[state] };
 }
 
-// One line for the airport panel, or nothing when no limits are set
-function minSign(rep, runways) {
-  if (!minAny()) return "";
-  const v = minVerdict(rep, minChecks(rep, runways));
-  return `<div class="min-sign ${v.state}" title="${esc(v.text)}"><i class="min-mark">${MIN_MARK[v.state]}</i><span>${esc(v.text)}</span></div>`;
+// The star of a saved airport in the map's sidebar: a check or a cross when its weather can be compared. Clicking it
+// still removes the airport, which brings the empty star back
+function minStar(entry, rep, runways) {
+  const v = rep && minAny() && isSaved(entry.ident) ? minVerdict(rep, minChecks(rep, runways)) : null;
+  if (!v || !["in", "out"].includes(v.state)) return starButton(entry);
+  const label = `${v.text}. Saved: click to remove`;
+  return starButton(entry).replace(/title="[^"]*" aria-label="[^"]*">.*(?=<\/button>)/s, () => `title="${esc(label)}" aria-label="${esc(label)}"><i class="min-mark ${v.state}">${MIN_MARK[v.state]}</i>`);
 }
 
 // The button on the METAR tab that leads to the dashboard, with the outcome as a small mark
@@ -138,50 +146,103 @@ function minCells(checks, old) {
 function minHours(data, runways) {
   const now = Date.now() / 1000;
   const bins = ((data.taf && data.taf.bins) || []).filter((b) => b.end > now).slice(0, MIN_HOURS);
-  if (!bins.length) return '<p class="muted note">No TAF for this airport, so there is no look ahead.</p>';
-  const hours = bins.map((b) => {
+  if (!bins.length) return '<b class="min-taf">TAF</b><span class="muted">None for this airport</span>';
+  const word = { in: "within limits", out: "outside limits", some: "possibly outside limits", unknown: "not known" };
+  return `<b class="min-taf">TAF</b><div class="min-hours">${bins.map((b) => {
     const checks = minChecks(b.state, runways);
     let state = minResult(checks), why = { out: minNames(checks, false), unknown: `${minNames(checks, null)} not in the TAF` }[state] || "";
     if (state !== "out") {
       const group = b.overlays.map((o) => ({ o, bad: minChecks(o.state, runways).filter((c) => c.ok === false) })).find((x) => x.bad.length);
       if (group) { state = "some"; why = `${minNames(group.bad, false)} (${group.o.label})`; }
     }
-    return { state, why, at: `${pad(new Date(b.start * 1000).getUTCHours())}Z` };
-  });
-  const first = hours.find((h) => h.state === "out") || hours.find((h) => h.state === "some") || hours.find((h) => h.state === "unknown");
-  const line = !first ? `Within ${minWhose()} limits for the next ${hours.length} hours`
-    : `${{ out: "Outside from", some: "Possibly outside from", unknown: "Not known from" }[first.state]} ${first.at}: ${first.why}`;
-  const word = { in: "within", out: "outside", some: "possibly outside", unknown: "not known" };
-  return `<div class="min-fc-head"><span class="muted">Forecast (TAF)</span><span>${esc(line)}</span></div>
-    <div class="min-hours">${hours.map((h) => `
-      <div class="min-hour ${h.state}" title="${esc(`${h.at}: ${word[h.state]}${h.why ? `, ${h.why}` : ""}`)}"><span>${h.at}</span><i class="min-mark">${MIN_MARK[h.state]}</i></div>`).join("")}</div>`;
+    const at = `${pad(new Date(b.start * 1000).getUTCHours())}:00Z`;
+    return `<div class="min-hour ${state}" title="${esc(`${at}: ${word[state]}${why ? `, ${why}` : ""}`)}"><span>${at}</span><i class="min-mark">${MIN_MARK[state]}</i></div>`;
+  }).join("")}</div>`;
 }
 
-// ---------- The window where an aircraft and its limits are set ----------
-let minEditing = null;                            // the id of the aircraft in the window, or null for a new one
+// ---------- The card where an aircraft is set up ----------
+let minEditing = null;                            // the id of the aircraft in the card, or null for a new one
+let minDemo = null;                               // the crosswind demonstrated with the aircraft in the card
+let minTypes = null;                              // aircraft.json: common aircraft, and limits to start with
 
-// A new aircraft starts with the limits of the chosen one, because they are often nearly the same
+const minGallons = () => jrUnit().fuel === "gal";      // the planner decides the unit of the fuel burn
+const minShown = (key, n) => (n == null ? "" : key === "burn" ? String(Number((n / jrUnit().litres).toFixed(1))) : String(n));
+
 function minEdit(id) {
   minEditing = id;
-  const box = $("#min-dialog"), { name, limits } = minAircraft();
+  const box = $("#min-dialog"), a = id ? minAircraft() : { name: "", limits: {}, specs: {}, demo: null };
+  const row = (l, label, unit, value) => `<label class="min-row"><span>${label}</span><span class="min-in"><input type="number" name="${l.key}" min="${l.min}" max="${l.max}" step="any" value="${value}" placeholder="–"><i>${unit}</i></span></label>`;
   box.innerHTML = `
-    <form class="min-form" method="dialog">
-      <div class="card-head"><b>${id ? "Aircraft and limits" : "New aircraft"}</b><button type="button" class="dialog-x" data-min-close aria-label="Close">&times;</button></div>
-      <label class="set-row"><span>Aircraft</span><input type="text" name="name" maxlength="12" required value="${id ? esc(name) : ""}" placeholder="e.g. PA28" autocomplete="off"></label>
-      <hr>
-      ${MIN_LIMITS.map((l) => `<label class="set-row"><span>${l.most ? "Maximum" : "Minimum"} ${l.label.toLowerCase()} (${l.unit})</span>
-        <input type="number" name="${l.key}" min="${l.min}" max="${l.max}" step="${l.key === "ceiling" ? "any" : l.step}" value="${limits[l.key] ?? ""}" placeholder="not checked"></label>`).join("")}
-      <p class="muted note">Leave a field empty to skip that check. Crosswind includes gusts. Everything stays in this browser. This is a planning aid: the decision to fly is yours.</p>
-      <div class="set-actions">${id && aircraft.length > 1 ? '<button type="button" class="set-btn min-delete" data-min-delete>Delete</button>' : ""}
-        <button type="button" class="set-btn" data-min-clear>Clear limits</button><button type="submit" class="set-btn min-save">Save</button></div>
+    <form class="min-form" method="dialog" autocomplete="off">
+      <div class="min-name"><input type="text" name="name" maxlength="12" required value="${esc(a.name)}" placeholder="Aircraft name" aria-label="Aircraft name" spellcheck="false">
+        <button type="button" data-min-types aria-expanded="false" title="Choose a common aircraft" aria-label="Choose a common aircraft">▾</button>
+        <div class="min-types" hidden></div></div>
+      <div class="ar-tabs min-tabs" role="tablist"><button type="button" role="tab" data-min-tab="limits" aria-selected="true">Limits</button><button type="button" role="tab" data-min-tab="specs" aria-selected="false">Specifics</button></div>
+      <div class="min-pages">
+        <div data-min-page="limits">${MIN_LIMITS.map((l) => row(l, `${l.most ? "Max" : "Min"} ${l.label.toLowerCase()}`, l.unit, a.limits[l.key] ?? "")).join("")}
+          <p class="muted min-hint"></p></div>
+        <div data-min-page="specs">${MIN_SPECS.map((l) => row(l, l.label, l.key === "burn" ? `${jrUnit().fuel}/h` : l.unit, minShown(l.key, a.specs[l.key]))).join("")}
+          <p class="muted">The journey planner uses these when this aircraft is selected.</p></div>
+      </div>
+      <div class="min-foot">${id && aircraft.length > 1 ? '<button type="button" class="set-btn min-delete" data-min-delete>Delete</button>' : ""}
+        <button type="button" class="set-btn" data-min-close>Cancel</button><button type="submit" class="set-btn min-save">Save</button></div>
     </form>`;
+  minShowDemo(a.demo);
+  minTab("limits");
   box.showModal();
-  if (!id) box.querySelector("[name=name]").focus();
+  if (id) document.activeElement.blur();          // no keyboard on a phone until a field is tapped
+  else minShowTypes(true);
 }
 
-// Save, and draw again what compares with the limits
-function minChanged() {
+function minTab(name) {
+  document.querySelectorAll("[data-min-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.minTab === name)));
+  document.querySelectorAll("[data-min-page]").forEach((p) => p.classList.toggle("off", p.dataset.minPage !== name));
+}
+
+// The line below the fields: what was demonstrated, and where the filled-in limits come from
+function minShowDemo(demo, start) {
+  minDemo = demo || null;
+  $("#min-dialog .min-hint").innerHTML = `${start ? "Filled in with the FAA's example for a pilot with little experience. Adjust it to your own. " : "An empty field is not checked. "}
+    ${minDemo ? `Demonstrated crosswind of this type: <button type="button" class="link-plain" data-min-demo title="Use this as the limit">${minDemo} kt</button>.` : ""}`;
+}
+
+// ---------- Common aircraft ----------
+// The list below the name. Typing in the name narrows it down
+async function minShowTypes(open) {
+  const list = $("#min-dialog .min-types"), button = $("#min-dialog [data-min-types]");
+  button.setAttribute("aria-expanded", String(open));
+  list.hidden = !open;
+  if (!open) return;
+  if (!minTypes) {
+    list.innerHTML = '<p class="muted">Loading…</p>';
+    try { minTypes = await getJson("/aircraft.json"); } catch (e) { list.innerHTML = '<p class="muted">The list is not available right now.</p>'; return; }
+  }
+  minListTypes("");
+}
+function minListTypes(typed) {
+  const plain = (t) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const found = minTypes.types.filter((t) => plain(t.code + t.name).includes(plain(typed)) || plain(t.name).includes(plain(typed)));
+  const list = $("#min-dialog .min-types");
+  list.innerHTML = found.map((t) => `<button type="button" data-min-type="${esc(t.code)}"><b>${esc(t.code)}</b><span class="muted">${esc(t.name)}</span></button>`).join("");
+  list.hidden = !found.length;
+}
+
+// Fill in everything that is known about a type. Nothing is saved before the Save button
+function minFill(code) {
+  const t = minTypes.types.find((x) => x.code === code), fields = $("#min-dialog form").elements;
+  fields.namedItem("name").value = t.code;
+  MIN_LIMITS.forEach((l) => { fields[l.key].value = minTypes.start[l.key]; });
+  MIN_SPECS.forEach((l) => { fields[l.key].value = minShown(l.key, t[l.key]); });
+  minShowDemo(t.crosswind, true);
+  minShowTypes(false);
+  $("#min-dialog [data-min-types]").focus();
+}
+
+// ---------- Saving and choosing ----------
+// Save, and draw again what compares with the limits. fly: the planner takes over speed and fuel burn
+function minChanged(fly) {
   saveStored(AC_KEY, { list: aircraft, active: aircraftId });
+  if (fly) journeyAircraft(minAircraft().specs);
   if (activeTab === "metar") renderMetar();
   if (activeTab === "dashboard") renderDashboard();
   if (bigMap) { panelRefresh(); journeyRefresh(); }
@@ -189,29 +250,62 @@ function minChanged() {
 
 document.addEventListener("submit", (e) => {
   if (!e.target.matches(".min-form")) return;
-  const fields = e.target.elements, values = Object.fromEntries(MIN_LIMITS.map((l) => [l.key, fields[l.key].value]));
-  const name = fields.namedItem("name").value.trim() || "Aircraft", limits = minLimits(values);
-  if (minEditing) Object.assign(aircraft.find((a) => a.id === minEditing), { name, limits });
+  const fields = e.target.elements, values = Object.fromEntries([...MIN_LIMITS, ...MIN_SPECS].map((l) => [l.key, fields[l.key].value]));
+  if (values.burn && minGallons()) values.burn = Number(values.burn) * jrUnit().litres;
+  const entry = { name: fields.namedItem("name").value.trim() || "Aircraft", limits: minLimits(values), specs: minSpecs(values), demo: minDemo };
+  if (minEditing) Object.assign(aircraft.find((a) => a.id === minEditing), entry);
   else {
+    const [first] = aircraft, unused = aircraft.length === 1 && !minAny() && MIN_SPECS.every((l) => first.specs[l.key] == null);
+    if (unused) aircraft = [];                    // the first real aircraft takes the place of the empty one
     aircraftId = String(Date.now());
-    aircraft.push({ id: aircraftId, name, limits });
+    aircraft.push({ id: aircraftId, ...entry });
   }
-  minChanged();                                   // the form closes the window by itself
+  minChanged(true);                               // the form closes the window by itself
 });
+
 document.addEventListener("click", (e) => {
-  const pick = e.target.closest("[data-aircraft]");
-  if (pick) {
+  const on = (selector) => e.target.closest(selector), dialog = $("#min-dialog");
+  const pick = on("[data-aircraft]"), tab = on("[data-min-tab]"), type = on("[data-min-type]");
+  if (pick && pick.dataset.aircraft === aircraftId) minEdit(aircraftId);      // the selected one opens its card
+  else if (pick) {
     aircraftId = pick.dataset.aircraft;
-    minChanged();
+    minChanged(true);
     $(`[data-aircraft="${aircraftId}"]`).focus();
-  } else if (e.target.closest("[data-min-edit]")) minEdit(aircraftId);
-  else if (e.target.closest("[data-min-new]")) minEdit(null);
-  else if (e.target.closest("[data-min-close]") || e.target.id === "min-dialog") $("#min-dialog").close();      // the dialog itself: its backdrop
-  else if (e.target.closest("[data-min-clear]")) $("#min-dialog").querySelectorAll("input[type=number]").forEach((i) => { i.value = ""; });
-  else if (e.target.closest("[data-min-delete]") && confirm(`Delete ${minAircraft().name} and its limits?`)) {
+  } else if (on("[data-min-edit]")) minEdit(aircraftId);
+  else if (on("[data-min-new]")) minEdit(null);
+  else if (on("[data-min-close]") || e.target.id === "min-dialog") dialog.close();      // the dialog itself: its backdrop
+  else if (tab) minTab(tab.dataset.minTab);
+  else if (type) minFill(type.dataset.minType);
+  else if (on("[data-min-types]")) minShowTypes($("#min-dialog .min-types").hidden);
+  else if (on("[data-min-demo]")) { dialog.querySelector("[name=crosswind]").value = minDemo; minTab("limits"); }
+  else if (on("[data-min-delete]")) {
+    if (!confirm(`Delete ${minAircraft().name} and its limits?`)) return;
     aircraft = aircraft.filter((a) => a.id !== minEditing);
     aircraftId = aircraft[0].id;
-    $("#min-dialog").close();
-    minChanged();
+    dialog.close();
+    minChanged(true);
+  } else if (dialog.open && !on(".min-name")) minShowTypes(false);
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.matches(".min-form [name=name]") && minTypes) minListTypes(e.target.value);
+});
+// The list with the keyboard: the arrows move through it, Escape closes only the list
+document.addEventListener("keydown", (e) => {
+  const list = $("#min-dialog .min-types");
+  if (!list || list.hidden || !e.target.closest(".min-name")) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    list.hidden = true;
+    $("#min-dialog [name=name]").focus();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const all = [...list.querySelectorAll("button")], at = all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1);
+    (all[Math.max(0, Math.min(all.length - 1, at))] || e.target).focus();
   }
 });
+// A wrong number on the page that is hidden would stop the form without a visible reason
+document.addEventListener("invalid", (e) => {
+  const page = e.target.closest("[data-min-page]");
+  if (page) minTab(page.dataset.minPage);
+}, true);

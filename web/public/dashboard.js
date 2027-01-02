@@ -6,6 +6,7 @@ const DASH_PARTS = { values: "Values and limits", forecast: "Forecast", links: "
 const dashShow = { values: true, forecast: true, links: true, ...loadStored(DASH_KEY, {}) };
 const DASH_AT_ONCE = 3;                           // airports loading at the same time, to go easy on the weather service
 const dashData = {};                              // {airport code: {rep, runways, taf, error}}
+const DASH_PEN = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M3 17.2V21h3.8L17.9 9.9l-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8L19 8.9z"/></svg>';
 let dashCustom = false;                           // the customise bar is open
 let dashExtra = null, dashNext = null;            // an airport that is not saved, opened from its METAR
 
@@ -61,21 +62,17 @@ const dashNotam = (s) => (/^EG[A-Z]{2}$/.test(s.code) && s.place.endsWith("Unite
 
 function renderDashboard() {
   const list = dashAirports(), any = minAny();
-  const typed = $("#dash-root .dash-add input")?.value || "";      // drawing again keeps what was typed
   $("#dash-root").innerHTML = `
     <div class="dash${any ? "" : " no-limits"}">
-      <div class="dash-head"><h2>Saved airports</h2>
-        <form class="dash-add" autocomplete="off"><input name="code" maxlength="10" value="${esc(typed)}" placeholder="Add, e.g. EGLL" aria-label="Add an airport by its code" spellcheck="false"><button type="submit" class="set-btn">Add</button></form></div>
-      <div class="dash-head dash-limits"><h2>Personal minimums</h2>
+      <div class="dash-head"><h2>Saved Airports</h2></div>
+      <div class="dash-head dash-limits"><h2>Personal Minimums</h2>
         <div class="dash-craft" role="group" aria-label="Aircraft">
-          ${aircraft.map((a) => `<button type="button" class="rtab${a.id === aircraftId ? " active" : ""}" data-aircraft="${esc(a.id)}" aria-pressed="${a.id === aircraftId}">${esc(a.name)}</button>`).join("")}
+          ${aircraft.map((a) => `<button type="button" class="rtab${a.id === aircraftId ? " active" : ""}" data-aircraft="${esc(a.id)}" aria-pressed="${a.id === aircraftId}"${a.id === aircraftId ? ' title="Change the limits and specifics"' : ""}>${esc(a.name)}${a.id === aircraftId ? DASH_PEN : ""}</button>`).join("")}
           ${aircraft.length < AC_MAX ? '<button type="button" class="rtab" data-min-new title="Add an aircraft" aria-label="Add an aircraft">+</button>' : ""}</div>
-        <span class="dash-tools"><button type="button" class="set-btn" data-min-edit>Edit limits</button>
-          <button type="button" class="set-btn" data-dash-custom aria-pressed="${dashCustom}">Customise</button></span></div>
+        <span class="dash-tools"><button type="button" class="set-btn" data-dash-custom aria-pressed="${dashCustom}">Customise</button></span></div>
       ${dashCustom ? `<div class="card dash-custom"><b>Show</b>${Object.entries(DASH_PARTS).map(([k, text]) => `<label><input type="checkbox" data-dash-part="${k}"${dashShow[k] ? " checked" : ""}> ${text}</label>`).join("")}
         <span class="muted">Use the arrows to change the order of the airports.</span><button type="button" class="set-btn" data-dash-custom>Done</button></div>` : ""}
-      <div class="dash-say" role="status" hidden></div>
-      ${list.length ? list.map((s) => dashRow(s, any)).join("") : `<div class="card dash-air"><p class="muted">No saved airports yet. Add one by its code above, or press the star next to an airport's name.</p></div>`}
+      ${list.length ? list.map((s) => dashRow(s, any)).join("") : `<div class="card dash-air"><p class="muted">No saved airports yet. Look one up with the search box, then press the star next to its name.</p></div>`}
       ${any ? "" : `<div class="card dash-start" style="grid-row: span ${Math.max(1, list.length)}"><b>No limits set for ${esc(minAircraft().name)}</b>
         <p class="muted">Set the most wind, gusts and crosswind, and the least visibility and ceiling you are happy to fly with. Each saved airport is then compared with them, now and for the next ${MIN_HOURS} hours.</p>
         <button type="button" class="link-btn" data-min-edit>Set limits</button></div>`}
@@ -108,19 +105,13 @@ function dashDraw(s) {
   wx.innerHTML = rep ? `${mtConditions(rep)}<div class="muted dash-wind">${esc(mtWindText(rep.wind || {}))} · ${esc(mtAge(rep))}</div>` : note(error || "Loading METAR…");
   if (!box) return;
   const checks = rep && minChecks(rep, runways), v = rep && minVerdict(rep, checks);
-  const ahead = taf ? minHours(taf, runways) : note(tafFailed ? "The forecast is not available right now." : "Loading the forecast…");
+  const ahead = taf ? minHours(taf, runways) : `<b class="min-taf">TAF</b><span class="muted">${tafFailed ? "Not available right now" : "Loading…"}</span>`;
   box.innerHTML = `
     ${rep ? `<div>${minPill(v)}</div>${dashShow.values ? minCells(checks, v.state === "old") : ""}` : note(error ? "There is no METAR to compare." : "Loading…")}
     ${dashShow.forecast ? `<div class="min-fc">${ahead}</div>` : ""}`;
 }
 
 // ---------- Buttons and fields ----------
-function dashSay(text) {
-  const el = $("#dash-root .dash-say");
-  el.textContent = text;
-  el.hidden = !text;
-}
-
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-dash-open]")) { dashOpen(); return; }
   if (e.target.closest("[data-dash-custom]")) {
@@ -146,20 +137,4 @@ document.addEventListener("change", (e) => {
   saveStored(DASH_KEY, dashShow);
   renderDashboard();
   $(`#dash-root [data-dash-part="${part}"]`).focus();
-});
-
-document.addEventListener("submit", async (e) => {
-  if (!e.target.matches(".dash-add")) return;
-  e.preventDefault();
-  const input = e.target.elements.code, code = input.value.trim().toUpperCase();
-  if (!code) return;
-  try {
-    const entry = savedEntry((await getJson(`/api/airports/${encodeURIComponent(code)}`)).airport);
-    if (activeTab !== "dashboard") return;
-    if (isSaved(entry.ident)) { dashSay(`${entry.code} is already saved.`); return; }
-    $("#dash-root .dash-add input").value = "";
-    toggleSaved(entry);                           // draws the dashboard again
-    $("#dash-root .dash-add input").focus();
-    dashLoadOne(entry);
-  } catch (err) { if (activeTab === "dashboard") dashSay(err.message); }
 });

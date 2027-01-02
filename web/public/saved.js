@@ -34,6 +34,7 @@ function toggleSaved(entry) {
     if (own.ident === entry.ident) btn.outerHTML = starButton(own);
   });
   if (activeTab === "dashboard") renderDashboard();
+  if (activeTab === "map" && panelShown) panelShown.draw(panelShown.rep);      // its star can show the minimums
 }
 
 document.addEventListener("click", (e) => {

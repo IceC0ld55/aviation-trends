@@ -177,6 +177,24 @@ function mtPickEnd(ends, rep, wanted) {
 }
 
 // ---------- compass ----------
+// A runway from above, lying horizontally around the middle c: tarmac with a thin white edge, threshold bars, centre line
+const RWY_LONG = 176, RWY_WIDE = 30;
+function mtRunway(c) {
+  const x = c - RWY_LONG / 2, y = c - RWY_WIDE / 2, bars = 6, step = (RWY_WIDE - 4) / bars;
+  let s = `<rect x="${x}" y="${y}" width="${RWY_LONG}" height="${RWY_WIDE}" class="cmp-rwy"/>`;
+  for (let i = 0; i < bars; i++) {
+    [x + 3, x + RWY_LONG - 18].forEach((bx) => { s += `<rect x="${bx}" y="${(y + 2 + i * step + 0.6).toFixed(1)}" width="15" height="${(step - 1.2).toFixed(1)}" class="cmp-bar"/>`; });
+  }
+  return `${s}<line x1="${c - 34}" y1="${c}" x2="${c + 34}" y2="${c}" class="cmp-centre"/>`;
+}
+// The number at the left end, as a pilot landing from the left reads it. A letter (27R) stands before the number
+function mtRunwayNumber(c, ident) {
+  const m = /^(\d{1,2})([A-Z]?)$/.exec(ident || ""), x = c - RWY_LONG / 2;
+  const text = (at, t, cls = "") => `<text transform="translate(${at} ${c}) rotate(90)" class="cmp-num${cls}">${esc(t)}</text>`;
+  if (!m) return ident ? text(x + 27, ident, " small") : "";
+  return m[2] ? text(x + 26, m[2], " lettered") + text(x + 41, m[1], " lettered") : text(x + 28, m[1]);
+}
+
 // The runway is horizontal, or with northUp the north is at the top
 function mtCompass(w, end, northUp) {
   const S = 340, c = S / 2, R = 128;
@@ -203,11 +221,7 @@ function mtCompass(w, end, northUp) {
     const span = (w.var_to - w.var_from + 360) % 360;
     s += `<path d="M${f(x1)} ${f(y1)} A${R + 9} ${R + 9} 0 ${span > 180 ? 1 : 0} 1 ${f(x2)} ${f(y2)}" class="cmp-var"/>`;
   }
-  const RL = 174, RW = 18;                           // runway length and width
-  if (end) {
-    s += `<g transform="rotate(${f(end.hdg - H)} ${c} ${c})"><rect x="${c - RL / 2}" y="${c - RW / 2}" width="${RL}" height="${RW}" rx="2" class="rwy-body"/>
-      <line x1="${c - RL / 2 + 40}" y1="${c}" x2="${c + RL / 2 - 40}" y2="${c}" class="rwy-cl"/></g>`;
-  }
+  if (end) s += `<g transform="rotate(${f(end.hdg - H)} ${c} ${c})">${mtRunway(c)}</g>`;
   if (w && w.dir != null && w.speed_kt) {
     const a = (w.dir - H) * RAD;
     const ux = Math.cos(a), uy = Math.sin(a);          // towards where the wind comes FROM
@@ -223,13 +237,8 @@ function mtCompass(w, end, northUp) {
     if (w.gust_kt && w.gust_kt > w.speed_kt) s += arrow(w.gust_kt, "cmp-gust");
     s += arrow(w.speed_kt, "cmp-wind");
   }
-  if (end) {                                         // runway numbers go on last, so the arrow never hides them. They lie along the runway
-    const turn = ((end.hdg - H + 540) % 360) - 180, lie = Math.abs(turn) > 90 ? turn - 180 : turn;   // never upside down
-    [[end.hdg + 180, end.ident], [end.hdg, end.opp]].forEach(([b, ident]) => {
-      const [tx, ty] = pt(b, RL / 2 - 20);
-      s += `<text x="${f(tx)}" y="${f(ty)}" class="rwy-id" transform="rotate(${f(lie)} ${f(tx)} ${f(ty)})">${esc(ident)}</text>`;
-    });
-  }
+  // The runway numbers go on last, so the arrow never hides them
+  if (end) s += `<g transform="rotate(${f(end.hdg - H)} ${c} ${c})">${mtRunwayNumber(c, end.ident)}<g transform="rotate(180 ${c} ${c})">${mtRunwayNumber(c, end.opp)}</g></g>`;
   return s + "</svg>";
 }
 

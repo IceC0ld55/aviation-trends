@@ -46,12 +46,14 @@ async function openPanel(ap) {
   el.inert = false;
   uncover(ap, el);
 
-  let runways = [], rep = null;
+  let runways = [], rep = null, entry = null;
   const draw = (newer) => {
     if (panelIdent !== ap.ident) return;                      // closed, or another airport was selected
     rep = newer;
     el.classList.toggle("small", Date.now() / 1000 - rep.obs_epoch > 86400);
     panelShown = { code, rep, draw };
+    const star = $("#ap-panel .pn-head .star");
+    if (star && entry) star.outerHTML = minStar(entry, rep, runways);
     $("#ap-panel .pn-body").innerHTML = panelWeather(rep, runways);
     setAptWeather(code, rep);
   };
@@ -66,6 +68,7 @@ async function openPanel(ap) {
   const place = [a.municipality, a.country_name].filter(Boolean).join(", ");
   $("#ap-panel .pn-head").innerHTML = head(starButton(a), place, fir && !/\bFIR\b/i.test(fir) ? `${fir} FIR` : fir);
   runways = details.runways;
+  entry = savedEntry(a);
   if (rep) draw(rep);
 }
 
@@ -87,7 +90,6 @@ function panelWeather(rep, runways) {
       ${mtConditions(rep)}
       ${mtCompass(w, end, true)}
       <div class="pn-wind">${esc(mtWindText(w))}</div>
-      ${minSign(rep, runways)}
     </div>
     ${panelAge(rep, min)}`;
 }

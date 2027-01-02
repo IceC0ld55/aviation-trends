@@ -8,7 +8,8 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 ## What it does
 
 - **Dashboard:** your saved airports with their current weather. Beside each one you see whether it is within your personal
-  minimums for wind, gusts, crosswind, visibility and ceiling, now and for the next 12 hours. Every aircraft can have its own limits.
+  minimums for wind, gusts, crosswind, visibility and ceiling, now and for the next 6 hours. Every aircraft
+  has its own limits, cruise speed and fuel burn, with starting values for common types.
 - **METAR:** decodes the raw report into flight category, crosswind and headwind for the best runway, cloud layers,
   sun times, QFE, density altitude and carburettor icing risk.
 - **Trends:** click a card to see the day as a graph, continued by the TAF as a dotted line. For saved airports the
@@ -103,6 +104,8 @@ released under the project's MIT License.
 | UK NOTAMs and circuit rules | [NATS AIS](https://nats-uk.ead-it.com/) |
 | Place names | [Nominatim](https://nominatim.org), OpenStreetMap contributors, ODbL |
 | Weather at a picked point | [Open-Meteo](https://open-meteo.com), CC BY 4.0 |
+| Figures of common aircraft | [AOPA](https://www.aopa.org/go-fly/aircraft-and-ownership) and others, listed in [aircraft.json](web/public/aircraft.json) |
+| Starting limits | [FAA](https://www.faa.gov/newsroom/safety-briefing/personal-minimums-worksheet) example for pilots with little experience |
 | City lights | [Natural Earth](https://www.naturalearthdata.com/) |
 
 The map uses [Leaflet](https://leafletjs.com). Sun times use the [SunCalc](https://github.com/mourner/suncalc) algorithm.

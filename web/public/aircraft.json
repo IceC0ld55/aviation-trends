@@ -1,0 +1,31 @@
+{
+  "about": "Typical figures for common light aircraft, for the dashboard and the journey planner. crosswind: the most that was demonstrated, in knots (not a limit). cruise: knots, mostly at 75% power. burn: litres per hour. null: no reliable figure was found. Versions differ, so the handbook of the aircraft counts.",
+  "start": {
+    "wind": 15,
+    "gust": 20,
+    "crosswind": 7,
+    "visibility": 8,
+    "ceiling": 3000
+  },
+  "start_about": "The FAA's example of personal minimums for a pilot with little experience, by day: 15 kt of wind with gusts 5 kt above it, 7 kt of crosswind, 5 statute miles, 3,000 ft.",
+  "start_source": "https://www.faa.gov/sites/faa.gov/files/training_testing/training/fits/guidance/Pers Wx Risk Assessment Guide-V1.0.pdf",
+  "types": [
+    {"code": "C150", "name": "Cessna 150", "crosswind": null, "cruise": 105, "burn": 21, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/cessna-150", "https://www.pilotmall.com/blogs/news/cessna-150-vs-152-whats-the-difference"]},
+    {"code": "C152", "name": "Cessna 152", "crosswind": 12, "cruise": 106, "burn": 23, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/cessna-152", "https://pilotinstitute.com/crosswind-calculator/"]},
+    {"code": "C172", "name": "Cessna 172S Skyhawk", "crosswind": 15, "cruise": 124, "burn": 37, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/cessna-172", "https://pilotinstitute.com/crosswind-calculator/"]},
+    {"code": "C182", "name": "Cessna 182T Skylane", "crosswind": 15, "cruise": 145, "burn": null, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/cessna-182", "https://rotatepilot.com/guides/cessna-182-skylane-guide"]},
+    {"code": "PA38", "name": "Piper PA-38 Tomahawk", "crosswind": 15, "cruise": 100, "burn": 25, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/piper-tomahawk", "https://www.globalair.com/aircraft-specifications/piper/tomahawk-pa-38-112-specifications/255"]},
+    {"code": "PA28-140", "name": "Piper PA-28-140 Cherokee", "crosswind": null, "cruise": 116, "burn": 32, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/piper-cherokee"]},
+    {"code": "PA28-161", "name": "Piper PA-28-161 Warrior II", "crosswind": 17, "cruise": 115, "burn": 38, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/piper-warrior", "https://avweb.com/?p=121463", "https://pilotinstitute.com/crosswind-calculator/"]},
+    {"code": "PA28-181", "name": "Piper PA-28-181 Archer", "crosswind": 17, "cruise": 128, "burn": 40, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/piper-archer", "https://ce.mga.edu/aviation/knight-flight/aircraft-information-procedures/docs/Archer_Systems_Packet.pdf"]},
+    {"code": "PA28R-201", "name": "Piper PA-28R-201 Arrow", "crosswind": 17, "cruise": 137, "burn": null, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/piper-arrow", "https://ce.mga.edu/aviation/knight-flight/aircraft-information-procedures/docs/Arrow_Systems_Packet.pdf"]},
+    {"code": "AA5B", "name": "Grumman AA-5B Tiger", "crosswind": 16, "cruise": 139, "burn": 41, "sources": ["https://www.aopa.org/news-and-media/all-news/1999/may/pilot/used-aircraft-report-(2)", "https://planeandpilotmag.com/grumman-american-1976-aa5b-tiger/"]},
+    {"code": "DA20", "name": "Diamond DA20-C1", "crosswind": 20, "cruise": 130, "burn": 21, "sources": ["https://www.diamondaircraft.com/fileadmin/diamondaircraft/documents/da20/Brochure_DA20-C1_2022_DIGITAL.pdf", "https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-guide/aircraft/diamond-da20"]},
+    {"code": "DA40", "name": "Diamond DA40 (180 hp)", "crosswind": 20, "cruise": 137, "burn": 35, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-guide/aircraft/diamond-da40", "https://pilotinstitute.com/crosswind-calculator/"]},
+    {"code": "SR20", "name": "Cirrus SR20", "crosswind": 20, "cruise": 155, "burn": 44, "sources": ["https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-fact-sheets/cirrus-sr20", "https://rotatepilot.com/guides/cirrus-sr20-guide", "https://www.manualslib.com/manual/1973365/Cirrus-Sr20.html?page=23"]},
+    {"code": "SR22", "name": "Cirrus SR22", "crosswind": 20, "cruise": 180, "burn": 67, "sources": ["https://www.rotatepilot.com/guides/cirrus-sr22-guide", "https://pilotinstitute.com/crosswind-calculator/"]},
+    {"code": "DR401", "name": "Robin DR401 155CDI", "crosswind": 22, "cruise": 111, "burn": 24, "sources": ["https://live.flyer.co.uk/wp-content/uploads/2021/04/Robin-DR401-155CDI-brochure.pdf", "https://flightglobal.com/analysis-well-rounded-robin-dr401-shows-its-strengths/116076.article"]},
+    {"code": "P2008", "name": "Tecnam P2008", "crosswind": 17, "cruise": null, "burn": 17, "sources": ["https://www.planeandpilotmag.com/?p=12828", "https://tecnam.com/aircraft/p2008-lsa/"]},
+    {"code": "C42", "name": "Ikarus C42", "crosswind": 15, "cruise": 95, "burn": 13, "sources": ["https://www.aviatize.com/aircraft/comco-ikarus-c42", "https://manualshive.com/en/manual/comco/ikarus-c42-e/2639626?page=9"]}
+  ]
+}

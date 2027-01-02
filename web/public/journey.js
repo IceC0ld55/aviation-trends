@@ -126,6 +126,15 @@ function setJourneyMode(on) {
   }
 }
 
+// Take over the speed and fuel burn of the chosen aircraft. One without any keeps what is filled in
+function journeyAircraft({ cruise, burn }) {
+  if (cruise == null && burn == null) return;
+  if (cruise != null) journey.speed = cruise;
+  journey.fuel = burn;                            // also when it is not known: another aircraft's burn would be wrong
+  saveStored(JOURNEY_KEY, journey);
+  document.querySelectorAll("[data-jr-in]").forEach((i) => { i.value = jrShown(i.dataset.jrIn); });
+}
+
 // ---------- Changing the route ----------
 // Every change ends here: save, and draw the map and the list again
 function journeyChanged() {
