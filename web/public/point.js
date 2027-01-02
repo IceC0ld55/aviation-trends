@@ -7,12 +7,11 @@ const POINT_MOON = '<svg viewBox="0 0 40 38" class="tf-ico" aria-hidden="true"><
 let pointOn = false, pointBtn = null;
 let point = null;            // the chosen point: {lat, lng, marker}
 
-// The button
-function addPointControl() {
-  pointBtn = mapButton("map-btn", "Waypoint: pick a point on the map", sketch("icons/point", POINT_ICON));
+// The button, inside the block it shares with the journey planner
+function addPointControl(parent) {
+  pointBtn = mapButton("map-btn", "Waypoint: pick a point on the map", sketch("icons/point", POINT_ICON), parent);
   setPressed(pointBtn, false);
   pointBtn.addEventListener("click", () => setPointMode(!pointOn));
-  addMapControl(pointBtn, "topleft");
 }
 
 // While it is on, a click on the map picks a point, and the other layers are off and cannot be switched on

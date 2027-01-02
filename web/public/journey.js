@@ -17,7 +17,7 @@ const JR_INPUTS = [
 // The units to choose from. Speeds are always in knots, and the fuel burn is always stored in litres
 const JR_UNITS = {
   km: { text: "km", perNm: 1.852, fuel: "L", litres: 1 },
-  nm: { text: "NM", perNm: 1, fuel: "L", litres: 1 },
+  nm: { text: "nm", perNm: 1, fuel: "L", litres: 1 },
   mi: { text: "mi", perNm: 1.150779, fuel: "gal", litres: 3.785412 },      // US gallons
 };
 const jrUnit = () => JR_UNITS[journey.unit];
@@ -93,11 +93,10 @@ function jrTime(hours) {
 }
 
 // ---------- Switching it on and off ----------
-function addJourneyControl() {
-  journeyBtn = mapButton("map-btn", "Journey planner", sketch("icons/journey", JR_ICON));
+function addJourneyControl(parent) {
+  journeyBtn = mapButton("map-btn", "Journey planner", sketch("icons/journey", JR_ICON), parent);
   setPressed(journeyBtn, false);
   journeyBtn.addEventListener("click", () => setJourneyMode(!journeyOn));
-  addMapControl(journeyBtn, "topleft");
 }
 
 // While it is on, a click on the map or on an airport adds a stop. The other layers stay available, except Waypoint

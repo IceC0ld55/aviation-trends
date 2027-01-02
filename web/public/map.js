@@ -66,7 +66,7 @@ function initBigMap() {
     maxBounds: [[-85, -180], [85, 180]],
     zoomSnap: 0.25,
     maxBoundsViscosity: 1.0,
-    zoomControl: false,                    // added below, after the airspace button
+    zoomControl: false,                    // added below, with the other buttons
   }).setView([50.5, 10.5], 6);
   baseTiles().addTo(bigMap);
 
@@ -80,12 +80,14 @@ function initBigMap() {
   ["firs", "firLabels", "sigmet", "airspace", "badges", "waypoints", "fields", "airports", "journey"].forEach((k) => { mapLayers[k] = L.layerGroup().addTo(bigMap); });
   mapLayers.firRenderer = L.canvas({ pane: "firs", padding: 0.3 });
 
-  // Leaflet stacks the top-left controls in this order. Airspace comes first, so that its strip has the full height
-  addAirspaceControl();
+  // Leaflet stacks the top-left controls in this order
   L.control.zoom().addTo(bigMap);
   addFullscreenControl(bigMap, el);
-  addPointControl();
-  addJourneyControl();
+  addAirspaceControl();
+  const pair = L.DomUtil.create("div", "map-pair");      // both are about places you pick, so they share one block
+  addPointControl(pair);
+  addJourneyControl(pair);
+  addMapControl(pair, "topleft");
   addSigmetControl();
   addFirControl();
   addDayControl();
