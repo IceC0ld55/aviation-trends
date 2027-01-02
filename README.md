@@ -10,6 +10,8 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
 - **Dashboard:** your saved airports with their current weather. Beside each one you see whether it is within your personal
   minimums for wind, gusts, crosswind, visibility and ceiling, now and for the next 6 hours. Every aircraft
   has its own limits, cruise speed and fuel burn, with starting values for common types.
+- **Runway conditions:** how wet, icy or snowy the runway is, with the codes explained. For UK airports with a current
+  SNOWTAM, and for airports that report it in their METAR (mostly Russia and Central Asia).
 - **METAR:** decodes the raw report into flight category, crosswind and headwind for the best runway, cloud layers,
   sun times, QFE, density altitude and carburettor icing risk.
 - **Trends:** click a card to see the day as a graph, continued by the TAF as a dotted line. For saved airports the
@@ -101,11 +103,12 @@ released under the project's MIT License.
 | Airspace, waypoints, microlight airfields | [openAIP](https://www.openaip.net), CC BY-NC 4.0 |
 | Taxiways, built-up areas, map | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL |
 | FIR outlines | [VAT-Spy Data Project](https://github.com/vatsimnetwork/vatspy-data-project), CC BY-SA 4.0 |
-| UK NOTAMs and circuit rules | [NATS AIS](https://nats-uk.ead-it.com/) |
+| UK NOTAMs, SNOWTAMs and circuit rules | [NATS AIS](https://nats-uk.ead-it.com/) |
 | Place names | [Nominatim](https://nominatim.org), OpenStreetMap contributors, ODbL |
 | Weather at a picked point | [Open-Meteo](https://open-meteo.com), CC BY 4.0 |
 | Figures of common aircraft | [AOPA](https://www.aopa.org/go-fly/aircraft-and-ownership) and others, listed in [aircraft.json](web/public/aircraft.json) |
 | Starting limits | [FAA](https://www.faa.gov/newsroom/safety-briefing/personal-minimums-worksheet) example for pilots with little experience |
+| Meaning of the runway condition codes | UK CAA, [CAP 413 supplement](https://caa.co.uk/publication/download/18484) |
 | City lights | [Natural Earth](https://www.naturalearthdata.com/) |
 
 The map uses [Leaflet](https://leafletjs.com). Sun times use the [SunCalc](https://github.com/mourner/suncalc) algorithm.

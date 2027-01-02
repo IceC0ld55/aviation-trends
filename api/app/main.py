@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo          # knows time zones like "Europe/Berlin"
 from fastapi import FastAPI, HTTPException   # HTTPException = send an error like 404
 from timezonefinder import TimezoneFinder    # coordinates -> time zone name
 
-from . import airspace, circuit, fields, firs, history, latest, mapdata, mapwx, metar, notam, point, prefetch, taf, tafnear, taxiways, weatheralerts
+from . import airspace, circuit, fields, firs, history, latest, mapdata, mapwx, metar, notam, point, prefetch, runwaycond, taf, tafnear, taxiways, weatheralerts
 from .common import AIRPORT_EXTRA
 from .db import get_conn, init_db
 from .wxstore import init_store
@@ -199,5 +199,5 @@ def get_airport(code: str):
 
 
 # Each module defines its own `router` (a bundle of endpoints); this attaches them all to the app.
-for module in (airspace, circuit, fields, firs, history, mapdata, mapwx, metar, notam, point, prefetch, taf, tafnear, taxiways, weatheralerts):
+for module in (airspace, circuit, fields, firs, history, mapdata, mapwx, metar, notam, point, prefetch, runwaycond, taf, tafnear, taxiways, weatheralerts):
     app.include_router(module.router)

@@ -302,9 +302,9 @@ function jrStopWeather(s) {
   const wx = s.code && aptWeather[s.code];
   if (!wx) return "";
   const known = minAny() && jrWeather[s.code];
-  const v = known && minVerdict(known.rep, minChecks(known.rep, known.runways));
+  const v = known && minVerdict(known.rep, minNow(s.code, known.rep, known.runways));
   return `<span class="jr-cat" style="${mtLook(...wx).style}" title="METAR ${esc(mtAge({ obs_epoch: wx[1] }))}">${esc(wx[0] || "METAR")}</span>
-    ${v ? `<i class="min-mark ${v.state}" role="img" title="${esc(v.text)}" aria-label="${esc(v.text)}">${MIN_MARK[v.state]}</i>` : ""}`;
+    ${v ? minMark(v.state, v.text) : ""}`;
 }
 
 function jrDrawList() {

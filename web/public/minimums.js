@@ -11,6 +11,7 @@ const MIN_LIMITS = [
   { key: "crosswind", label: "Crosswind", unit: "kt", most: true, min: 0, max: 99, step: 1 },
   { key: "visibility", label: "Visibility", unit: "km", most: false, min: 0.1, max: 10, step: 0.1 },
   { key: "ceiling", label: "Ceiling", unit: "ft", most: false, min: 100, max: 20000, step: 100 },
+  { key: "runway", label: "Runway code", unit: "of 6", most: false, min: 0, max: 6, step: 1 },      // compared in runway-cond.js
 ];
 // What the journey planner takes over from an aircraft. The fuel burn is stored in litres
 const MIN_SPECS = [
@@ -90,7 +91,7 @@ function minChecks(s, runways) {
     },
     ceiling: () => minCeiling(s),
   };
-  return MIN_LIMITS.filter((l) => limits[l.key] != null).map((l) => {
+  return MIN_LIMITS.filter((l) => found[l.key] && limits[l.key] != null).map((l) => {
     const limit = limits[l.key], got = found[l.key]() || { value: null, text: "—", note: "not reported" };
     const ok = got.value == null ? null : l.most ? got.value <= limit : got.value >= limit;
     return { key: l.key, label: l.label, limit: `${l.most ? "max" : "min"} ${fmtLimit(limit)} ${l.unit}`, text: got.text, note: got.note || "", ok };
@@ -100,7 +101,12 @@ const fmtLimit = (n) => (Number.isInteger(n) ? fmtNum(n) : String(n));
 
 // The outcome of a list of checks. One failure is enough; something unknown never counts as good
 const minResult = (checks) => (checks.some((c) => c.ok === false) ? "out" : checks.some((c) => c.ok == null) ? "unknown" : "in");
-const MIN_MARK = { in: "✓", out: "✕", some: "~", unknown: "?", old: "?" };
+// The mark in a coloured circle. The shapes are drawn, because the characters of a font do not sit in the middle
+const MIN_SHAPES = { in: "M6.5 12.6l3.6 3.6 7.4-8.2", out: "M7.6 7.6l8.8 8.8M16.4 7.6l-8.8 8.8", some: "M6 13.6C8 9.6 10 10 12 12s4 2.4 6-1.6",
+  info: "M12 11v6M12 7v.01", unknown: "M9.2 9.4a2.8 2.8 0 1 1 4.4 2.3c-1 .7-1.6 1.2-1.6 2.3M12 17.4v.01" };
+function minMark(state, label = "") {
+  return `<i class="min-mark ${state}"${label ? ` role="img" title="${esc(label)}" aria-label="${esc(label)}"` : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${MIN_SHAPES[state] || MIN_SHAPES.unknown}"/></svg></i>`;
+}
 const minNames = (checks, ok) => checks.filter((c) => c.ok === ok).map((c) => c.label.toLowerCase()).join(", ");
 
 // The outcome for a METAR: {state, text}. A report of an hour and a half or older says nothing about now
@@ -117,29 +123,29 @@ function minVerdict(rep, checks) {
 // The star of a saved airport in the map's sidebar: a check or a cross when its weather can be compared. Clicking it
 // still removes the airport, which brings the empty star back
 function minStar(entry, rep, runways) {
-  const v = rep && minAny() && isSaved(entry.ident) ? minVerdict(rep, minChecks(rep, runways)) : null;
+  const v = rep && minAny() && isSaved(entry.ident) ? minVerdict(rep, minNow(entry.code, rep, runways)) : null;
   if (!v || !["in", "out"].includes(v.state)) return starButton(entry);
   const label = `${v.text}. Saved: click to remove`;
-  return starButton(entry).replace(/title="[^"]*" aria-label="[^"]*">.*(?=<\/button>)/s, () => `title="${esc(label)}" aria-label="${esc(label)}"><i class="min-mark ${v.state}">${MIN_MARK[v.state]}</i>`);
+  return starButton(entry).replace(/title="[^"]*" aria-label="[^"]*">.*(?=<\/button>)/s, () => `title="${esc(label)}" aria-label="${esc(label)}">${minMark(v.state)}`);
 }
 
 // The button on the METAR tab that leads to the dashboard, with the outcome as a small mark
 function minButton(rep, runways) {
-  const v = minAny() ? minVerdict(rep, minChecks(rep, runways)) : null;
+  const v = minAny() ? minVerdict(rep, minNow(currentIcao(), rep, runways)) : null;
   return `<button type="button" class="rtab min-btn" data-dash-open title="${esc(v ? `${v.text}. Open the dashboard` : "Set your own limits on the dashboard")}">
-    ${v ? `<i class="min-mark ${v.state}">${MIN_MARK[v.state]}</i>` : ""}Minimums</button>`;
+    ${v ? minMark(v.state) : ""}Minimums</button>`;
 }
 
 // ---------- The parts of the dashboard ----------
 const minPill = (v) => `<span class="min-pill ${v.state}">${esc(v.text)}</span>`;
 
-// Every check with its value and limit. old: the report says nothing about now
-function minCells(checks, old) {
+// Every check with its value and limit. old: the report says nothing about now. more: the cell of the runway
+function minCells(checks, old, more = "") {
   return `<div class="min-cells">${checks.map((c) => {
     const state = old || c.ok == null ? "unknown" : c.ok ? "in" : "out";
-    return `<div class="min-cell ${state}"><i class="min-mark" title="${{ in: "Within", out: "Outside", unknown: "Not known" }[state]}">${MIN_MARK[state]}</i>
+    return `<div class="min-cell ${state}">${minMark(state, { in: "Within", out: "Outside", unknown: "Not known" }[state])}
       <div><span class="muted">${esc(c.label)}${c.note ? ` · ${esc(c.note)}` : ""}</span><div><b>${esc(c.text)}</b> <span class="muted">${esc(c.limit)}</span></div></div></div>`;
-  }).join("")}</div>`;
+  }).join("")}${more}</div>`;
 }
 
 // One square for each hour. "some": only a TEMPO, PROB or BECMG group is outside the limits
@@ -156,7 +162,7 @@ function minHours(data, runways) {
       if (group) { state = "some"; why = `${minNames(group.bad, false)} (${group.o.label})`; }
     }
     const at = `${pad(new Date(b.start * 1000).getUTCHours())}:00Z`;
-    return `<div class="min-hour ${state}" title="${esc(`${at}: ${word[state]}${why ? `, ${why}` : ""}`)}"><span>${at}</span><i class="min-mark">${MIN_MARK[state]}</i></div>`;
+    return `<div class="min-hour ${state}" title="${esc(`${at}: ${word[state]}${why ? `, ${why}` : ""}`)}"><span>${at}</span>${minMark(state)}</div>`;
   }).join("")}</div>`;
 }
 
@@ -202,7 +208,7 @@ function minTab(name) {
 // The line below the fields: what was demonstrated, and where the filled-in limits come from
 function minShowDemo(demo, start) {
   minDemo = demo || null;
-  $("#min-dialog .min-hint").innerHTML = `${start ? "Filled in with the FAA's example for a pilot with little experience. Adjust it to your own. " : "An empty field is not checked. "}
+  $("#min-dialog .min-hint").innerHTML = `${start ? "Filled in with the FAA's example for a pilot with little experience. Adjust it to your own. " : ""}
     ${minDemo ? `Demonstrated crosswind of this type: <button type="button" class="link-plain" data-min-demo title="Use this as the limit">${minDemo} kt</button>.` : ""}`;
 }
 
@@ -231,7 +237,7 @@ function minListTypes(typed) {
 function minFill(code) {
   const t = minTypes.types.find((x) => x.code === code), fields = $("#min-dialog form").elements;
   fields.namedItem("name").value = t.code;
-  MIN_LIMITS.forEach((l) => { fields[l.key].value = minTypes.start[l.key]; });
+  MIN_LIMITS.forEach((l) => { if (l.key in minTypes.start) fields[l.key].value = minTypes.start[l.key]; });
   MIN_SPECS.forEach((l) => { fields[l.key].value = minShown(l.key, t[l.key]); });
   minShowDemo(t.crosswind, true);
   minShowTypes(false);
@@ -243,6 +249,9 @@ function minFill(code) {
 function minChanged(fly) {
   saveStored(AC_KEY, { list: aircraft, active: aircraftId });
   if (fly) journeyAircraft(minAircraft().specs);
+  minRedraw();
+}
+function minRedraw() {
   if (activeTab === "metar") renderMetar();
   if (activeTab === "dashboard") renderDashboard();
   if (bigMap) { panelRefresh(); journeyRefresh(); }

@@ -178,21 +178,20 @@ function mtPickEnd(ends, rep, wanted) {
 
 // ---------- compass ----------
 // A runway from above, lying horizontally around the middle c: tarmac with a thin white edge, threshold bars, centre line
-const RWY_LONG = 176, RWY_WIDE = 30;
+const RWY_LONG = 176, RWY_WIDE = 20;
 function mtRunway(c) {
-  const x = c - RWY_LONG / 2, y = c - RWY_WIDE / 2, bars = 6, step = (RWY_WIDE - 4) / bars;
+  const x = c - RWY_LONG / 2, y = c - RWY_WIDE / 2, bars = 4, step = (RWY_WIDE - 3) / bars;
   let s = `<rect x="${x}" y="${y}" width="${RWY_LONG}" height="${RWY_WIDE}" class="cmp-rwy"/>`;
   for (let i = 0; i < bars; i++) {
-    [x + 3, x + RWY_LONG - 18].forEach((bx) => { s += `<rect x="${bx}" y="${(y + 2 + i * step + 0.6).toFixed(1)}" width="15" height="${(step - 1.2).toFixed(1)}" class="cmp-bar"/>`; });
+    [x + 3, x + RWY_LONG - 17].forEach((bx) => { s += `<rect x="${bx}" y="${(y + 1.5 + i * step + 0.8).toFixed(1)}" width="14" height="${(step - 1.6).toFixed(1)}" class="cmp-bar"/>`; });
   }
-  return `${s}<line x1="${c - 34}" y1="${c}" x2="${c + 34}" y2="${c}" class="cmp-centre"/>`;
+  return `${s}<line x1="${c - 48}" y1="${c}" x2="${c + 48}" y2="${c}" class="cmp-centre"/>`;
 }
-// The number at the left end, as a pilot landing from the left reads it. A letter (27R) stands before the number
+// The number at the left end, as a pilot landing from the left reads it, without the letter of parallel runways
 function mtRunwayNumber(c, ident) {
-  const m = /^(\d{1,2})([A-Z]?)$/.exec(ident || ""), x = c - RWY_LONG / 2;
-  const text = (at, t, cls = "") => `<text transform="translate(${at} ${c}) rotate(90)" class="cmp-num${cls}">${esc(t)}</text>`;
-  if (!m) return ident ? text(x + 27, ident, " small") : "";
-  return m[2] ? text(x + 26, m[2], " lettered") + text(x + 41, m[1], " lettered") : text(x + 28, m[1]);
+  const m = /^(\d{1,2})[A-Z]?$/.exec(ident || ""), x = c - RWY_LONG / 2;
+  if (!ident) return "";
+  return `<text transform="translate(${x + 27} ${c}) rotate(90)" class="cmp-num${m ? "" : " small"}">${esc(m ? m[1] : ident)}</text>`;
 }
 
 // The runway is horizontal, or with northUp the north is at the top
