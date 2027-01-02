@@ -276,11 +276,10 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .bigmap .leaflet-bottom .leaflet-control-scale, .bigmap .map-legend-btn { margin: 0 0 10px 10px; }
 .bigmap .leaflet-control-scale-line { color: #1b2733; }
 
-/* While the airspace strip is open, the buttons below the tower stand beside it */
-.bigmap .air-ctl ~ .map-btn { transition: margin-left 0.2s ease; }
-.bigmap.air-open .air-ctl ~ .map-btn { margin-left: 50px; }
-@media (max-height: 700px) { .bigmap.air-open .air-ctl ~ .map-btn { margin-left: 80px; } }
-@media (prefers-reduced-motion: reduce) { .bigmap .air-ctl ~ .map-btn { transition: none; } }
+/* While the airspace strip is open, all the other buttons stand beside it */
+.bigmap .air-ctl ~ .leaflet-control { transition: margin-left 0.2s ease; }
+.bigmap.air-open .air-ctl ~ .leaflet-control { margin-left: 50px; }
+@media (prefers-reduced-motion: reduce) { .bigmap .air-ctl ~ .leaflet-control { transition: none; } }
 
 /* One square per airspace class: pale when off, solid when on. --c is the class colour. */
 .air-ctl { position: relative; }
@@ -291,7 +290,6 @@ button.pt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .air-tile.on { background: var(--c); color: #fff; }
 .air-tile.on:hover { background: color-mix(in srgb, var(--c) 85%, #000); }
 .air-tile:focus-visible { outline-offset: -3px; }
-@media (max-height: 700px) { .air-strip { width: 60px; grid-template-columns: repeat(2, 30px); } }   /* short screens: two across */
 
 .map-note { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 800; width: max-content; max-width: calc(100% - 120px); padding: 0.3rem 0.8rem; border-radius: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); font: 12.5px/1.5 system-ui, sans-serif; text-align: center; pointer-events: none; }
 
@@ -685,6 +683,10 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 /* ---------- Map tab: the journey planner ---------- */
 .ap-panel.journey { height: auto; max-height: calc(100% - 44px); }
 .jr-head { padding-bottom: 0.6rem; }
+.jr-units { margin-left: auto; border-radius: 6px; }
+.jr-units button { padding: 0.15rem 0.6rem; font-size: 0.78rem; }
+.ap-panel .jr-units + .dialog-x { margin-left: 0.5rem; }
+.jr-freq { background: #0d47a1; color: #fff; }
 .jr-list { flex: 0 1 auto; min-height: 5rem; overflow-y: auto; padding: 0.5rem 1.1rem; border-top: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line) transparent; font-size: 0.88rem; }
 .jr-list .note { margin: 0.3rem 0; }
 .jr-stop { display: flex; align-items: center; gap: 0.4rem; min-height: 1.8rem; }
@@ -695,11 +697,17 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .jr-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0; background: none; border: none; border-radius: 5px; color: var(--muted); font: 1rem/1 system-ui, sans-serif; cursor: pointer; }
 .jr-btn:hover { background: var(--line); color: var(--text); }
 .jr-info { margin-left: 0.64rem; padding: 0.15rem 0 0.15rem 1.1rem; border-left: 2px dotted var(--muted); color: var(--muted); font-size: 0.76rem; white-space: nowrap; }
-.jr-add { flex: none; display: flex; gap: 0.5rem; padding: 0.6rem 1.1rem; border-top: 1px solid var(--line); }
+.jr-bar { position: relative; flex: none; border-top: 1px solid var(--line); }
+.jr-plane { display: flex; align-items: center; justify-content: center; width: 100%; height: 1.7rem; padding: 0; background: none; border: none; color: var(--muted); cursor: pointer; transition: background 0.15s; }
+.jr-plane:hover, .jr-plane[aria-expanded="true"] { background: rgba(76,194,255,0.1); color: var(--accent); }
+.jr-plane:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.jr-plane svg { transition: transform 0.2s ease; }
+.jr-plane[aria-expanded="true"] svg { transform: rotate(180deg); }
+.jr-add { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 2; display: flex; gap: 0.5rem; padding: 0.6rem 1.1rem; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -6px 14px rgba(0,0,0,0.35); }
 .jr-add input, .jr-in input { min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 0.85rem; }
 .jr-add input { flex: 1; padding: 0.35rem 0.6rem; }
 .jr-add input:not(:placeholder-shown) { text-transform: uppercase; }
-.jr-say { flex: none; padding: 0 1.1rem 0.6rem; color: var(--amber); font-size: 0.82rem; }
+.jr-say { flex: none; padding: 0.3rem 1.1rem 0.6rem; color: var(--amber); font-size: 0.82rem; }
 .jr-in { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; padding: 0.55rem 1.1rem 0.7rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.75rem; }
 .jr-box { position: relative; display: block; margin-top: 0.15rem; }
 .jr-in input { width: 100%; padding: 0.3rem 1.6rem 0.3rem 0.45rem; appearance: textfield; -moz-appearance: textfield; }

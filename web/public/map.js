@@ -45,7 +45,7 @@ function labelSpace(gap) {
 }
 
 // Short messages at the top of the map. Each layer has its own line; empty text removes it.
-const mapNotes = { point: "", journey: "", day: "", fir: "", airspace: "", sigmet: "" };
+const mapNotes = { point: "", journey: "", waypoints: "", day: "", fir: "", airspace: "", sigmet: "" };
 function setMapNote(kind, text) {
   mapNotes[kind] = text;
   const el = $("#map-note");
@@ -66,6 +66,7 @@ function initBigMap() {
     maxBounds: [[-85, -180], [85, 180]],
     zoomSnap: 0.25,
     maxBoundsViscosity: 1.0,
+    zoomControl: false,                    // added below, after the airspace button
   }).setView([50.5, 10.5], 6);
   baseTiles().addTo(bigMap);
 
@@ -79,11 +80,12 @@ function initBigMap() {
   ["firs", "firLabels", "sigmet", "airspace", "badges", "waypoints", "fields", "airports", "journey"].forEach((k) => { mapLayers[k] = L.layerGroup().addTo(bigMap); });
   mapLayers.firRenderer = L.canvas({ pane: "firs", padding: 0.3 });
 
-  // Leaflet stacks the top-left controls in this order, below the zoom buttons
+  // Leaflet stacks the top-left controls in this order. Airspace comes first, so that its strip has the full height
+  addAirspaceControl();
+  L.control.zoom().addTo(bigMap);
   addFullscreenControl(bigMap, el);
   addPointControl();
   addJourneyControl();
-  addAirspaceControl();
   addSigmetControl();
   addFirControl();
   addDayControl();
@@ -122,6 +124,9 @@ function onMapMoved() {
   if (airOn) {
     clearTimeout(mapTimers.airspace);
     mapTimers.airspace = setTimeout(() => { loadAirspace(); loadWaypoints(); loadFields(); }, 300);
+  } else if (journeyOn) {
+    clearTimeout(mapTimers.airspace);
+    mapTimers.airspace = setTimeout(loadWaypoints, 300);
   }
   if (sigOn) updateSigmetNote();
 }
@@ -361,8 +366,8 @@ function setAirspace(on) {
     bigMap.attributionControl.removeAttribution(AIR_ATTR);
     bigMap.setMinZoom(MAP_MIN_ZOOM);
     airData = [];
-    wpData = [];
-    ["airspace", "badges", "waypoints"].forEach((k) => mapLayers[k].clearLayers());
+    ["airspace", "badges"].forEach((k) => mapLayers[k].clearLayers());
+    loadWaypoints();                       // clears them, unless the journey planner needs them
     setMapNote("airspace", "");
     bigMap.closePopup();
     clearFields();
@@ -452,17 +457,25 @@ function drawAirspace() {
 }
 
 // ---------- Waypoints ----------
+// With airspace on, the filter strip decides. Otherwise the journey planner shows them, as many as the zoom has room for
+const WP_ZOOM_NAV = 6, WP_ZOOM_ALL = 8;
+const waypointsOn = () => (airOn ? airFilter.waypoints : journeyOn && bigMap.getZoom() >= WP_ZOOM_NAV);
+
 async function loadWaypoints() {
-  if (!bigMap || !airOn) return;
-  if (!airFilter.waypoints) {
+  if (!bigMap) return;
+  const all = airOn || bigMap.getZoom() >= WP_ZOOM_ALL;
+  setMapNote("waypoints", journeyOn && !all ? `Zoom in to see ${waypointsOn() ? "VFR points" : "beacons and VFR points"}` : "");
+  if (!waypointsOn()) {
+    if (mapRequests.waypoints) mapRequests.waypoints.abort();
     wpData = [];
     mapLayers.waypoints.clearLayers();
     return;
   }
   try {
-    const body = await fetchLatest("waypoints", `/api/map/waypoints?${boundsQuery(0.15)}`);
+    const body = await fetchLatest("waypoints", `/api/map/waypoints?${boundsQuery(0.15)}${all ? "" : "&nav_only=true"}`);
     wpData = body.waypoints;
     drawWaypoints();
+    if (journeyOn && all && !wpData.length) setMapNote("waypoints", "No beacons or VFR points here. Countries can be added in Settings");
   } catch (e) {
     /* aborted by a newer request, or offline: keep what is on screen */
   }
@@ -483,7 +496,7 @@ function waypointPopup(w) {
 // Reporting points and navaids, with a label where there is room
 function drawWaypoints() {
   mapLayers.waypoints.clearLayers();
-  if (!airOn || !airFilter.waypoints) return;
+  if (!waypointsOn()) return;
   const view = bigMap.getBounds();
   const claim = labelSpace(2);
   const order = (w) => (w.kind === "nav" ? 0 : w.compulsory ? 1 : 2);   // navaids get their label first
@@ -503,9 +516,9 @@ function drawWaypoints() {
         iconAnchor: [7, 7],
       }),
       zIndexOffset: w.kind === "nav" ? 50 : 0,
-      title: text,
+      title: [text, w.subtype_name, w.freq].filter(Boolean).join(" · "),
     }).bindPopup(waypointPopup(w)).on("click", (e) => {
-      if (journeyOn) { e.target.closePopup(); addStop({ lat: w.lat, lon: w.lon, name: text }); }
+      if (journeyOn) { e.target.closePopup(); addStop(jrWaypoint(w)); }
     }).addTo(mapLayers.waypoints);
   });
 }

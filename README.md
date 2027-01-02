@@ -18,7 +18,7 @@ decoded weather, forecasts, NOTAMs, airspace and airport data, for any airport i
   airfields and the day and night line.
 - **Waypoint:** pick any point on the map for its FIR, the five nearest airports with distance and direction, and the weather.
 - **Journey planner:** click airports and points on the map to build a route, with track, wind-corrected heading, distance,
-  time and fuel for your airspeed and wind.
+  time and fuel for your airspeed and wind. Beacons and VFR reporting points are shown to plan with.
 - **Airports:** runways, frequencies, local time, a runway diagram with taxiways, and suggested VFR circuits.
 - **NOTAMs (for UK Airports ONLY):** decoded and sorted by how serious they are.
 

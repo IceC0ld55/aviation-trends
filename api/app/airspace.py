@@ -304,13 +304,14 @@ def map_airspace(south: float, north: float, west: float, east: float):
 
 
 @router.get("/api/map/waypoints")
-def map_waypoints(south: float, north: float, west: float, east: float):
-    """Reporting points and navaids in the visible part of the map."""
+def map_waypoints(south: float, north: float, west: float, east: float, nav_only: bool = False):
+    """Reporting points and navaids in the visible part of the map. nav_only leaves the reporting points out."""
     with get_conn() as conn:
         _ensure(conn)
         rows = conn.execute(
-            "SELECT * FROM waypoints WHERE kind <> 'ul' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? LIMIT ?",
-            (south, north, west, east, WP_LIMIT),
+            """SELECT * FROM waypoints WHERE kind <> 'ul' AND (kind = 'nav' OR NOT ?)
+               AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? ORDER BY kind = 'nav' DESC LIMIT ?""",
+            (nav_only, south, north, west, east, WP_LIMIT),
         ).fetchall()
     return {
         "count": len(rows),

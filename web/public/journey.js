@@ -11,11 +11,19 @@ const JR_INPUTS = [
   { key: "speed", label: "Airspeed", unit: "kt", title: "True airspeed in knots", min: 20, max: 700 },
   { key: "windDir", label: "Wind from", unit: "°", title: "Direction the wind comes from, in degrees true", min: 0, max: 360 },
   { key: "windKt", label: "Wind", unit: "kt", title: "Wind speed at your cruising level in knots", min: 0, max: 250 },
-  { key: "fuel", label: "Fuel", unit: "L/h", title: "Litres per hour", min: 0.1, max: 20000 },
+  { key: "fuel", label: "Fuel Burn", unit: "L/h", title: "Fuel burn per hour", min: 0.1, max: 20000 },
 ];
 
+// The units to choose from. Speeds are always in knots, and the fuel burn is always stored in litres
+const JR_UNITS = {
+  km: { text: "km", perNm: 1.852, fuel: "L", litres: 1 },
+  nm: { text: "NM", perNm: 1, fuel: "L", litres: 1 },
+  mi: { text: "mi", perNm: 1.150779, fuel: "gal", litres: 3.785412 },      // US gallons
+};
+const jrUnit = () => JR_UNITS[journey.unit];
+
 let journeyOn = false, journeyBtn = null;
-let journey = loadJourney();                      // {stops: [{lat, lon, name, code, ident}], speed, windDir, windKt, fuel}
+let journey = loadJourney();                      // {stops: [{lat, lon, name, code, ident, freq}], unit, speed, windDir, windKt, fuel}
 const jrWeather = {};                             // {ICAO code: {rep, runways}}, for the personal minimums
 
 // What was saved, without anything that does not belong there
@@ -23,7 +31,7 @@ function loadJourney() {
   const old = loadStored(JOURNEY_KEY, {});
   const stops = (Array.isArray(old.stops) ? old.stops : []).filter((s) => s && Math.abs(s.lat) <= 90 && Math.abs(s.lon) <= 180).slice(0, JR_MAX);
   const numbers = Object.fromEntries(JR_INPUTS.map((i) => [i.key, jrNumber(i, old[i.key])]));
-  return { ...numbers, speed: numbers.speed ?? 100, stops };
+  return { ...numbers, speed: numbers.speed ?? 100, unit: old.unit in JR_UNITS ? old.unit : "nm", stops };
 }
 function jrNumber(input, value) {
   const n = value === "" || value == null ? NaN : Number(value);
@@ -69,7 +77,16 @@ function jrLeg(a, b) {
 }
 const jrLegs = () => journey.stops.slice(1).map((b, i) => jrLeg(journey.stops[i], b));
 
-const jrNm = (nm) => `${nm < 100 ? nm.toFixed(1) : fmtNum(nm)} NM`;
+// A distance in the chosen unit
+function jrFar(nm) {
+  const d = nm * jrUnit().perNm;
+  return `${d < 99.95 ? d.toFixed(1) : fmtNum(d)} ${jrUnit().text}`;
+}
+// What a field shows for a stored number: only the fuel burn depends on the unit
+function jrShown(key) {
+  const n = journey[key];
+  return n == null ? "" : key === "fuel" ? String(Number((n / jrUnit().litres).toFixed(1))) : String(n);
+}
 function jrTime(hours) {
   const min = Math.round(hours * 60);
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${pad(min % 60)} min`;
@@ -90,7 +107,10 @@ function setJourneyMode(on) {
     if (pointOn) setPointMode(false);
     closePanel();
   }
+  setDaylight(false);                        // the night needs the whole world, a route a close view
+  dayBtn.disabled = on;
   journeyOn = on;
+  bigMap.attributionControl[on ? "addAttribution" : "removeAttribution"](AIR_ATTR);      // for the waypoints
   setPressed(journeyBtn, on);
   bigMap.getContainer().classList.toggle("picking", on);
   bigMap.closePopup();
@@ -98,9 +118,11 @@ function setJourneyMode(on) {
     openJourneyPanel();
     drawJourney();
     fitJourney();
+    loadWaypoints();
   } else {
     mapLayers.journey.clearLayers();
     setMapNote("journey", "");
+    loadWaypoints();                         // takes them off the map, unless airspace shows them
     closePanel();
   }
 }
@@ -127,8 +149,10 @@ function addStop(place, at = journey.stops.length) {
 
 const jrStop = (p) => ({
   lat: Math.max(-90, Math.min(90, p.lat)), lon: Math.max(-180, Math.min(180, p.lon ?? p.lng)),
-  name: p.name || "", code: p.ident ? p.icao || p.ident : "", ident: p.ident || "",
+  name: p.name || "", code: p.ident ? p.icao || p.ident : "", ident: p.ident || "", freq: p.freq || "",
 });
+// A beacon or VFR point as a stop
+const jrWaypoint = (w) => ({ lat: w.lat, lon: w.lon, name: [w.ident, w.name].filter(Boolean).join(" ") || "Waypoint", freq: w.freq });
 
 // The name of the place at a point on the map
 function jrFindName(stop) {
@@ -141,12 +165,12 @@ function jrFindName(stop) {
   });
 }
 
-// A pin was dropped: on an airport, or on a new point
+// A pin was dropped: on an airport, a beacon or VFR point, or somewhere else
 function jrDropped(i) {
   const old = journey.stops[i], pt = bigMap.latLngToContainerPoint([old.lat, old.lon]);
-  const near = bigAirports.map((ap) => ({ ap, px: pt.distanceTo(bigMap.latLngToContainerPoint([ap.lat, ap.lon])) }))
+  const near = [...bigAirports, ...wpData.map(jrWaypoint)].map((to) => ({ to, px: pt.distanceTo(bigMap.latLngToContainerPoint([to.lat, to.lon])) }))
     .filter((x) => x.px <= JR_SNAP).sort((a, b) => a.px - b.px)[0];
-  const stop = journey.stops[i] = jrStop(near ? near.ap : { lat: old.lat, lon: old.lon });
+  const stop = journey.stops[i] = jrStop(near ? near.to : { lat: old.lat, lon: old.lon });
   journeyChanged();
   if (!stop.name) jrFindName(stop);
 }
@@ -191,7 +215,7 @@ function jrDrawLines(group) {
     const px = (s) => bigMap.latLngToContainerPoint([s.lat, s.lon]);
     if (px(a).distanceTo(px(b)) < 130) return;
     const mid = jrBetween(a, b, 0.5);
-    L.marker([mid.lat, mid.lon], { icon: L.divIcon({ className: "jr-leg", html: `<span>${fmtDeg(leg.track)} · ${jrNm(leg.nm)}</span>`, iconSize: [0, 0] }), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(group);
+    L.marker([mid.lat, mid.lon], { icon: L.divIcon({ className: "jr-leg", html: `<span>${fmtDeg(leg.track)} · ${jrFar(leg.nm)}</span>`, iconSize: [0, 0] }), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(group);
   });
 }
 
@@ -211,13 +235,38 @@ function openJourneyPanel() {
   el.classList.add("journey", "open");
   el.inert = false;
   el.innerHTML = `
-    <section class="pn-sec jr-head"><div class="pn-top"><b class="pt-name">Journey</b><button type="button" class="dialog-x" data-panel-close aria-label="Close">×</button></div></section>
+    <section class="pn-sec jr-head"><div class="pn-top"><b class="pt-name">Journey</b>
+      <div class="tf-seg jr-units" role="group" aria-label="Unit of distance">${Object.entries(JR_UNITS).map(([k, u]) => `<button type="button" data-jr-unit="${k}">${u.text}</button>`).join("")}</div><button type="button" class="dialog-x" data-panel-close aria-label="Close">×</button></div></section>
     <div class="jr-list"></div>
-    <form class="jr-add" autocomplete="off"><input name="code" maxlength="10" placeholder="Add airport, e.g. EGLL" aria-label="Add an airport by its code" spellcheck="false"><button type="submit" class="set-btn">Add</button></form>
+    <div class="jr-bar"><form class="jr-add" autocomplete="off" hidden><input name="code" maxlength="10" placeholder="Add airport, e.g. EGLL" aria-label="Add an airport by its code" spellcheck="false"><button type="submit" class="set-btn">Add</button></form>
+      <button type="button" class="jr-plane" data-jr-add aria-expanded="false" title="Add an airport by its code" aria-label="Add an airport by its code"><svg viewBox="0 0 32 32" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="${PLANE_PATH}"/></svg></button></div>
     <div class="jr-say" role="status" hidden></div>
-    <div class="jr-in">${JR_INPUTS.map((i) => `<label title="${i.title}"><span>${i.label}</span><span class="jr-box"><input type="number" inputmode="decimal" step="any" min="${i.min}" max="${i.max}" data-jr-in="${i.key}" value="${journey[i.key] ?? ""}" placeholder="–"><i>${i.unit}</i></span></label>`).join("")}</div>
+    <div class="jr-in">${JR_INPUTS.map((i) => `<label title="${i.title}"><span>${i.label}</span><span class="jr-box"><input type="number" inputmode="decimal" step="any" min="${i.min}" max="${i.max}" data-jr-in="${i.key}" value="${jrShown(i.key)}" placeholder="–"><i>${i.unit}</i></span></label>`).join("")}</div>
     <div class="jr-total"></div>`;
+  // Escape closes the small box first, not the whole planner
+  el.querySelector(".jr-add").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); jrAddBox(false); } });
+  jrShowUnit();
   journeyRefresh();
+}
+
+// Show the chosen unit in the sidebar
+function jrShowUnit() {
+  document.querySelectorAll("[data-jr-unit]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.jrUnit === journey.unit);
+    b.setAttribute("aria-pressed", String(b.dataset.jrUnit === journey.unit));
+  });
+  const fuel = $('[data-jr-in="fuel"]');
+  fuel.value = jrShown("fuel");
+  fuel.nextElementSibling.textContent = `${jrUnit().fuel}/h`;
+}
+
+// The box for airport codes pops up above the small plane
+function jrAddBox(open) {
+  const form = $("#ap-panel .jr-add"), plane = $("#ap-panel .jr-plane");
+  form.hidden = !open;
+  plane.setAttribute("aria-expanded", String(open));
+  jrSay("");
+  (open ? form.elements.code : plane).focus();
 }
 
 // A message below the box for airport codes
@@ -239,8 +288,9 @@ function journeyRefresh() {
   });
 }
 
-// The flight category of an airport, and whether it is within the personal minimums
+// The frequency of a beacon, or the flight category of an airport and whether it is within the personal minimums
 function jrStopWeather(s) {
+  if (s.freq) return `<span class="jr-cat jr-freq">${esc(s.freq)}</span>`;
   const wx = s.code && aptWeather[s.code];
   if (!wx) return "";
   const known = minAny() && jrWeather[s.code];
@@ -256,7 +306,7 @@ function jrDrawList() {
   // Drawing again would lose the keyboard focus
   const held = list.contains(document.activeElement) ? document.activeElement.dataset : null;
   const legRow = (leg) => `<div class="jr-info" title="True track${leg.heading != null ? ", true heading into the wind" : ""}, distance and time">${[
-    `TRK ${fmtDeg(leg.track)}`, leg.heading != null ? `HDG ${fmtDeg(leg.heading)}` : "", jrNm(leg.nm),
+    `TRK ${fmtDeg(leg.track)}`, leg.heading != null ? `HDG ${fmtDeg(leg.heading)}` : "", jrFar(leg.nm),
     leg.hours == null ? "wind too strong" : jrTime(leg.hours)].filter(Boolean).join(" · ")}</div>`;
   list.innerHTML = stops.map((s, i) => `
     ${i ? legRow(legs[i - 1]) : ""}
@@ -275,13 +325,21 @@ function jrDrawList() {
   const nm = legs.reduce((sum, l) => sum + l.nm, 0);
   const hours = legs.some((l) => l.hours == null) ? null : legs.reduce((sum, l) => sum + l.hours, 0);
   total.innerHTML = stops.length < 1 ? "" : `
-    ${legs.length ? `<div class="jr-sum"><b>${jrNm(nm)}</b><b>${hours == null ? "—" : jrTime(hours)}</b>${fuel && hours != null ? `<b>${fmtNum(Math.ceil(hours * fuel))} L</b>` : ""}</div>` : ""}
+    ${legs.length ? `<div class="jr-sum"><b>${jrFar(nm)}</b><b>${hours == null ? "—" : jrTime(hours)}</b>${fuel && hours != null ? `<b>${fmtNum(Math.ceil((hours * fuel) / jrUnit().litres))} ${jrUnit().fuel}</b>` : ""}</div>` : ""}
     <div class="jr-foot"><span class="muted">${journey.windKt && journey.windDir != null ? "True degrees" : "True degrees, no wind"}${fuel ? ", no reserve" : ""}</span>
       ${legs.length ? '<button type="button" class="set-btn" data-jr-reverse>Reverse</button>' : ""}<button type="button" class="set-btn" data-jr-clear>Clear</button></div>`;
 }
 
 // ---------- Buttons and fields ----------
 document.addEventListener("click", (e) => {
+  const unit = e.target.closest("[data-jr-unit]");
+  if (unit) {
+    journey.unit = unit.dataset.jrUnit;
+    jrShowUnit();
+    journeyChanged();
+    return;
+  }
+  if (e.target.closest("[data-jr-add]")) { jrAddBox($("#ap-panel .jr-add").hidden); return; }
   const b = e.target.closest("[data-jr-up], [data-jr-del], [data-jr-reverse], [data-jr-clear]");
   if (!b) return;
   const { stops } = journey, { jrUp, jrDel } = b.dataset;
@@ -296,7 +354,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const input = JR_INPUTS.find((i) => i.key === e.target.dataset.jrIn);
   if (!input) return;
-  const n = jrNumber(input, e.target.value);
+  const typed = e.target.value, n = jrNumber(input, typed && input.key === "fuel" ? typed * jrUnit().litres : typed);
   if (n == null && input.key === "speed") return;            // the last speed counts until the new one is complete
   journey[input.key] = n;
   saveStored(JOURNEY_KEY, journey);
@@ -305,7 +363,7 @@ document.addEventListener("input", (e) => {
 // Leaving a field shows the number that is being used
 document.addEventListener("change", (e) => {
   const key = e.target.dataset.jrIn;
-  if (key) e.target.value = journey[key] ?? "";
+  if (key) e.target.value = jrShown(key);
 });
 
 document.addEventListener("submit", async (e) => {
@@ -319,6 +377,7 @@ document.addEventListener("submit", async (e) => {
     if (a.latitude_deg == null) throw new Error("This airport has no position.");
     addStop({ ident: a.ident, icao: a.icao_code, name: a.name, lat: a.latitude_deg, lon: a.longitude_deg });
     input.value = "";
+    jrAddBox(false);
     fitJourney();
   } catch (err) { jrSay(err.message); }
 });
